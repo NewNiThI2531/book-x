@@ -162,7 +162,7 @@ export function SecuritySettingsModal({
             }}
             className={`h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               tab === 'password'
-                ? 'bg-[#2C2C2E] text-[#F5F5F7]'
+                ? 'bg-[#1E3A8A] text-[#F5F5F7] border border-blue-400/30'
                 : 'text-[#8E8E93] hover:text-[#F5F5F7]'
             }`}
           >
@@ -177,7 +177,7 @@ export function SecuritySettingsModal({
             }}
             className={`h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
               tab === 'mfa'
-                ? 'bg-[#2C2C2E] text-[#F5F5F7]'
+                ? 'bg-[#1E3A8A] text-[#F5F5F7] border border-blue-400/30'
                 : 'text-[#8E8E93] hover:text-[#F5F5F7]'
             }`}
           >
@@ -258,7 +258,7 @@ export function SecuritySettingsModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="h-9 px-4 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white disabled:opacity-60 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-4 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Shield className="w-3.5 h-3.5" />
                 <span>{submitting ? 'กำลังบันทึก...' : 'อัปเดตรหัสผ่าน'}</span>
@@ -306,7 +306,7 @@ export function SecuritySettingsModal({
                   <button
                     type="button"
                     onClick={resetAndClose}
-                    className="flex-1 h-9 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white text-xs font-medium cursor-pointer"
+                    className="flex-1 h-9 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 text-xs font-medium cursor-pointer"
                   >
                     เสร็จสิ้น
                   </button>
@@ -371,7 +371,7 @@ export function SecuritySettingsModal({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="h-9 px-4 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white disabled:opacity-60 text-xs font-medium cursor-pointer"
+                    className="h-9 px-4 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 text-xs font-medium cursor-pointer"
                   >
                     {submitting ? 'กำลังยืนยัน...' : 'ยืนยัน MFA ใหม่'}
                   </button>
@@ -414,7 +414,7 @@ export function SecuritySettingsModal({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="h-9 px-4 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white disabled:opacity-60 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-9 px-4 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     <span>{submitting ? 'กำลังสร้าง...' : 'สร้าง QR Code ใหม่'}</span>

@@ -2,7 +2,6 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { isDatabaseConfigured } from '../_lib/db.js';
 import {
   getOrSeedAuthRecord,
-  isAuthGateEnabled,
   isMfaPending,
   isRequestAuthenticated,
 } from '../_lib/auth.js';
@@ -15,7 +14,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!isDatabaseConfigured()) {
     return res.status(200).json({
       mode: 'demo',
-      authenticated: true,
+      authenticated: false,
       needsPasswordSetup: false,
       needsMfaSetup: false,
       mfaPending: false,
@@ -29,17 +28,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         process.env.CLOUDINARY_API_KEY &&
         process.env.CLOUDINARY_API_SECRET
     );
-
-    if (!isAuthGateEnabled()) {
-      return res.status(200).json({
-        mode: 'postgres',
-        authenticated: true,
-        needsPasswordSetup: false,
-        needsMfaSetup: false,
-        mfaPending: false,
-        cloudinaryConfigured,
-      });
-    }
 
     const record = await getOrSeedAuthRecord();
     const authenticated = isRequestAuthenticated(req);

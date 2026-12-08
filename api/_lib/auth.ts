@@ -357,14 +357,7 @@ export function readPendingSetupSecretEnc(req: VercelRequest): string | null {
   return payload?.secretEnc ?? null;
 }
 
-export function isAuthGateEnabled(): boolean {
-  return process.env.ENABLE_AUTH === 'true';
-}
-
 export function requireAuth(req: VercelRequest, res: VercelResponse): boolean {
-  if (!isAuthGateEnabled()) {
-    return true;
-  }
   if (!isRequestAuthenticated(req)) {
     res.status(401).json({ error: 'กรุณาเข้าสู่ระบบและยืนยัน MFA ก่อนดำเนินการ (Unauthorized)' });
     return false;

@@ -21,6 +21,7 @@ interface LockScreenProps {
   needsPasswordSetup: boolean;
   needsMfaSetup: boolean;
   initialMfaPending: boolean;
+  notice?: string | null;
   onLogin: (password: string) => Promise<{ needsMfaSetup: boolean }>;
   onSetupPassword: (password: string) => Promise<{ needsMfaSetup: boolean }>;
   onRequestMfaSetup: () => Promise<MfaSetupPayload>;
@@ -36,6 +37,7 @@ export function LockScreen({
   needsPasswordSetup,
   needsMfaSetup,
   initialMfaPending,
+  notice,
   onLogin,
   onSetupPassword,
   onRequestMfaSetup,
@@ -194,11 +196,22 @@ export function LockScreen({
             alt="BookX"
             className="w-12 h-12 rounded-xl shadow-lg mb-3"
           />
-          <h1 className="text-xl font-semibold tracking-tight text-[#F5F5F7]">BookX</h1>
+          <h1 className="font-brand text-2xl font-bold tracking-[-0.03em] text-[#F5F5F7]">
+            Book
+            <span className="bg-gradient-to-r from-sky-400 via-indigo-400 to-purple-400 bg-clip-text text-transparent">
+              X
+            </span>
+          </h1>
           <p className="text-xs text-[#8E8E93] mt-1">
             บัญชีอุปกรณ์ Subscription และบิลรายเดือนส่วนตัว
           </p>
         </div>
+
+        {notice && (
+          <div className="mb-4 px-3.5 py-2.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 text-center">
+            {notice}
+          </div>
+        )}
 
         {/* Auth Card */}
         <div className="bg-[#1C1C1E] border border-[#2C2C2E] rounded-lg p-6">
@@ -304,7 +317,7 @@ export function LockScreen({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full h-10 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white disabled:opacity-60 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full h-10 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <span>{submitting ? 'กำลังตรวจสอบ...' : 'ดำเนินการต่อ (MFA)'}</span>
                 {!submitting && <ArrowRight className="w-4 h-4" />}
@@ -384,7 +397,7 @@ export function LockScreen({
               <button
                 type="submit"
                 disabled={submitting || loadingMfaSetup}
-                className="w-full h-10 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white disabled:opacity-60 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full h-10 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <span>{submitting ? 'กำลังยืนยัน...' : 'ยืนยันและเปิดใช้งาน MFA'}</span>
               </button>
@@ -430,7 +443,7 @@ export function LockScreen({
                 <button
                   type="button"
                   onClick={onCompleteAuth}
-                  className="flex-1 h-9 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 h-9 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <span>เข้าสู่ BookX</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -472,7 +485,7 @@ export function LockScreen({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full h-10 rounded-md bg-[#F5F5F7] text-[#121212] hover:bg-white disabled:opacity-60 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="w-full h-10 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <span>{submitting ? 'กำลังยืนยัน...' : 'ปลดล็อกเข้าสู่ระบบ'}</span>
                 {!submitting && <ArrowRight className="w-4 h-4" />}

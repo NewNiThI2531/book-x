@@ -17,6 +17,10 @@ import {
   demoDeleteBill,
   demoDeleteEquipment,
   demoDeleteSubscription,
+  demoHasMfa,
+  demoHasPassword,
+  demoIsAuthenticated,
+  demoIsMfaPending,
   demoListBills,
   demoListEquipment,
   demoListSubscriptions,
@@ -81,10 +85,10 @@ export async function getAuthStatus(): Promise<AuthStatus> {
   currentMode = 'demo';
   return {
     mode: 'demo',
-    authenticated: true,
-    needsPasswordSetup: false,
-    needsMfaSetup: false,
-    mfaPending: false,
+    authenticated: demoIsAuthenticated(),
+    needsPasswordSetup: !demoHasPassword(),
+    needsMfaSetup: !demoHasMfa(),
+    mfaPending: demoIsMfaPending(),
     cloudinaryConfigured: false,
   };
 }
