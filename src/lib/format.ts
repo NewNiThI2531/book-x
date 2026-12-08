@@ -1,0 +1,208 @@
+import type { Equipment, Subscription } from '../types';
+
+export function formatBaht(amount: number, showDecimals = false): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return `฿${safe.toLocaleString('th-TH', {
+    minimumFractionDigits: showDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function formatThaiDate(isoDate: string): string {
+  if (!isoDate) return '—';
+  const parsed = parseLocalDate(isoDate);
+  if (!parsed) return isoDate;
+  return parsed.toLocaleDateString('th-TH', {
+    day: 'numeric',
+    month: 'short',
+    year: '2-digit',
+  });
+}
+
+export function formatShortDayMonth(isoDate: string): string {
+  if (!isoDate) return '—';
+  const parsed = parseLocalDate(isoDate);
+  if (!parsed) return isoDate;
+  return parsed.toLocaleDateString('th-TH', {
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+export interface CardCyclePreset {
+  key: string;
+  label: string;
+  defaultTitle: string;
+  statementDay: number;
+  dueDay: number;
+  dueMonthOffset: 0 | 1;
+  ruleSummary: string;
+}
+
+export const CREDIT_CARD_PRESETS: CardCyclePreset[] = [
+  {
+    key: 'KTC (Krungthai Card)',
+    label: 'KTC',
+    defaultTitle: 'KTC Credit Card',
+    statementDay: 17,
+    dueDay: 1,
+    dueMonthOffset: 1,
+    ruleSummary: 'ตัดรอบ 17 ทุกเดือน · จ่ายไม่เกิน 1 เดือนถัดไป',
+  },
+  {
+    key: 'Kasikornbank',
+    label: 'Kasikornbank',
+    defaultTitle: 'Kasikornbank Credit Card',
+    statementDay: 10,
+    dueDay: 25,
+    dueMonthOffset: 0,
+    ruleSummary: 'ตัดรอบ 10 ทุกเดือน · จ่ายไม่เกิน 25 เดือนนั้นๆ',
+  },
+  {
+    key: 'TMBThanachart Bank (TTB)',
+    label: 'TTB',
+    defaultTitle: 'TMBThanachart Bank (TTB) Credit Card',
+    statementDay: 20,
+    dueDay: 9,
+    dueMonthOffset: 1,
+    ruleSummary: 'ตัดรอบ 20 ทุกเดือน · จ่ายไม่เกิน 9 เดือนถัดไป',
+  },
+];
+
+function toIsoDate(year: number, monthIndex0: number, day: number): string {
+  const maxDay = new Date(year, monthIndex0 + 1, 0).getDate();
+  const safeDay = Math.min(day, maxDay);
+  const d = new Date(year, monthIndex0, safeDay);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
+}
+
+/**
+ * Compute cycleStartDate, statementDate, and dueDate from a card preset and YYYY-MM billing month.
+ * Example: KTC + 2026-12 -> cycleStart: 2026-11-18, statement: 2026-12-17, due: 2027-01-01
+ */
+export function computeCardCycle(
+  preset: CardCyclePreset,
+  billingMonth: string
+): { cycleStartDate: string; statementDate: string; dueDate: string } {
+  const match = /^(\d{4})-(\d{2})$/.exec(billingMonth.trim());
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getFullYear();
+  const monthIdx = match ? Number(match[2]) - 1 : now.getMonth();
+
+  const prevStatement = new Date(year, monthIdx - 1, preset.statementDay);
+  prevStatement.setDate(prevStatement.getDate() + 1);
+  const cycleStartDate = `${prevStatement.getFullYear()}-${String(prevStatement.getMonth() + 1).padStart(2, '0')}-${String(prevStatement.getDate()).padStart(2, '0')}`;
+
+  const statementDate = toIsoDate(year, monthIdx, preset.statementDay);
+  const dueDate = toIsoDate(year, monthIdx + preset.dueMonthOffset, preset.dueDay);
+
+  return { cycleStartDate, statementDate, dueDate };
+}
+
+export function currentYearMonth(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function formatThaiMonth(yearMonth: string): string {
+  if (!yearMonth) return 'ไม่ระบุเดือน';
+  const match = /^(\d{4})-(\d{2})$/.exec(yearMonth.trim());
+  if (!match) return yearMonth;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, 1);
+  return d.toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+}
+
+export function parseLocalDate(isoDate: string): Date | null {
+  if (!isoDate) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+  if (!match) {
+    const d = new Date(isoDate);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
+export function daysUntil(isoDate: string): number | null {
+  const target = parseLocalDate(isoDate);
+  if (!target) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffMs = target.getTime() - today.getTime();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+}
+
+export interface WarrantySummary {
+  label: string;
+  tone: 'neutral' | 'ok' | 'warning' | 'expired';
+  daysLeft: number | null;
+}
+
+export function getWarrantySummary(warrantyExpiry: string): WarrantySummary {
+  if (!warrantyExpiry) {
+    return { label: 'ไม่มีข้อมูลประกัน', tone: 'neutral', daysLeft: null };
+  }
+  const days = daysUntil(warrantyExpiry);
+  if (days === null) {
+    return { label: 'ไม่มีข้อมูลประกัน', tone: 'neutral', daysLeft: null };
+  }
+  if (days < 0) {
+    return { label: 'หมดประกันแล้ว', tone: 'expired', daysLeft: days };
+  }
+  if (days === 0) {
+    return { label: 'หมดประกันวันนี้', tone: 'warning', daysLeft: 0 };
+  }
+  if (days <= 30) {
+    return { label: `เหลือ ${days} วัน`, tone: 'warning', daysLeft: days };
+  }
+  return { label: `ถึง ${formatThaiDate(warrantyExpiry)}`, tone: 'ok', daysLeft: days };
+}
+
+export function equipmentNeedsAttention(item: Equipment): boolean {
+  if (item.status === 'ส่งซ่อม') return true;
+  if (!item.warrantyExpiry) return false;
+  const days = daysUntil(item.warrantyExpiry);
+  return days !== null && days >= 0 && days <= 30;
+}
+
+export function subscriptionDueSoon(sub: Subscription): boolean {
+  if (sub.status !== 'ต่ออายุอยู่' || sub.billingCycle === 'รายครั้ง' || !sub.nextBillingDate) {
+    return false;
+  }
+  const days = daysUntil(sub.nextBillingDate);
+  return days !== null && days >= 0 && days <= 7;
+}
+
+export function normalizeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function downloadCsv(filename: string, headers: string[], rows: unknown[][]): void {
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((row) => row.map(escapeCsvCell).join(',')),
+  ];
+  const csvContent = `\uFEFF${lines.join('\r\n')}`;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

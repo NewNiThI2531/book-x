@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgBase" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22232A" />
+      <stop offset="55%" stop-color="#16171C" />
+      <stop offset="100%" stop-color="#0E0F13" />
+    </linearGradient>
+    <radialGradient id="topGlow" cx="62%" cy="32%" r="65%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#3B82F6" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="120" y1="16" x2="392" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#52525E" />
+      <stop offset="50%" stop-color="#2C2D35" />
+      <stop offset="100%" stop-color="#1F2026" />
+    </linearGradient>
+    <linearGradient id="coverGrad" x1="116" y1="108" x2="364" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2D2F3A" />
+      <stop offset="100%" stop-color="#1B1C22" />
+    </linearGradient>
+    <linearGradient id="spineGrad" x1="118" y1="110" x2="166" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5" />
+      <stop offset="100%" stop-color="#312E81" />
+    </linearGradient>
+    <linearGradient id="tabBlue" x1="352" y1="148" x2="398" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+    <linearGradient id="tabViolet" x1="352" y1="206" x2="398" y2="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="tabEmerald" x1="352" y1="264" x2="398" y2="308" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="xGrad" x1="210" y1="210" x2="316" y2="316" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="50%" stop-color="#818CF8" />
+      <stop offset="100%" stop-color="#C084FC" />
+    </linearGradient>
+    <filter id="dropShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.55" />
+    </filter>
+    <filter id="xShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#6366F1" flood-opacity="0.4" />
+    </filter>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bgBase)" />
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#topGlow)" />
+  <rect x="18" y="18" width="476" height="476" rx="110" stroke="url(#rimGrad)" stroke-width="4" />
+  <g filter="url(#dropShadow)">
+    <rect x="350" y="148" width="48" height="44" rx="10" fill="url(#tabBlue)" />
+    <rect x="350" y="206" width="48" height="44" rx="10" fill="url(#tabViolet)" />
+    <rect x="350" y="264" width="48" height="44" rx="10" fill="url(#tabEmerald)" />
+  </g>
+  <rect x="128" y="124" width="248" height="284" rx="26" fill="#27272E" />
+  <rect x="122" y="116" width="248" height="284" rx="26" fill="#E4E4E7" opacity="0.18" />
+  <g filter="url(#dropShadow)">
+    <rect x="116" y="108" width="248" height="284" rx="26" fill="url(#coverGrad)" stroke="#484B59" stroke-width="3" />
+  </g>
+  <path d="M142 109.5H166V390.5H142C128.469 390.5 117.5 379.531 117.5 366V134C117.5 120.469 128.469 109.5 142 109.5Z" fill="url(#spineGrad)" />
+  <line x1="166" y1="110" x2="166" y2="390" stroke="#141418" stroke-width="3" />
+  <line x1="169" y1="110" x2="169" y2="390" stroke="#818CF8" stroke-width="1.5" opacity="0.35" />
+  <rect x="196" y="148" width="48" height="6" rx="3" fill="#60A5FA" opacity="0.7" />
+  <rect x="196" y="164" width="80" height="6" rx="3" fill="#4B5563" />
+  <circle cx="324" cy="156" r="6" fill="#34D399" />
+  <g filter="url(#xShadow)">
+    <path d="M214 214L312 312M312 214L214 312" stroke="url(#xGrad)" stroke-width="28" stroke-linecap="round" />
+  </g>
+</svg>

@@ -1,0 +1,549 @@
+import { useMemo, useState } from 'react';
+import {
+  BellRing,
+  CreditCard,
+  Download,
+  ExternalLink,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
+import {
+  SUBSCRIPTION_ARRANGEMENTS,
+  SUBSCRIPTION_ARRANGEMENT_STYLES,
+  SUBSCRIPTION_CYCLES,
+  SUBSCRIPTION_STATUSES,
+  SUBSCRIPTION_STATUS_STYLES,
+} from '../constants';
+import {
+  daysUntil,
+  downloadCsv,
+  formatBaht,
+  formatThaiDate,
+  subscriptionDueSoon,
+} from '../lib/format';
+import type {
+  Subscription,
+  SubscriptionBillingCycle,
+  SubscriptionInput,
+  SubscriptionPaymentArrangement,
+  SubscriptionStatus,
+} from '../types';
+import { LoadingState } from './LoadingState';
+import { SubscriptionFormModal } from './SubscriptionFormModal';
+
+interface SubscriptionSectionProps {
+  items: Subscription[];
+  loading: boolean;
+  onCreate: (input: SubscriptionInput) => Promise<void>;
+  onUpdate: (id: string, input: SubscriptionInput) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+}
+
+export function SubscriptionSection({
+  items,
+  loading,
+  onCreate,
+  onUpdate,
+  onDelete,
+}: SubscriptionSectionProps) {
+  const [search, setSearch] = useState('');
+  const [arrangementFilter, setArrangementFilter] = useState<
+    'ทั้งหมด' | SubscriptionPaymentArrangement
+  >('ทั้งหมด');
+  const [cycleFilter, setCycleFilter] = useState<'ทั้งหมด' | SubscriptionBillingCycle>('ทั้งหมด');
+  const [statusFilter, setStatusFilter] = useState<'ทั้งหมด' | SubscriptionStatus>('ทั้งหมด');
+  const [dueSoonOnly, setDueSoonOnly] = useState(false);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<Subscription | null>(null);
+
+  const stats = useMemo(() => {
+    const activeItems = items.filter((s) => s.status === 'ต่ออายุอยู่');
+    let monthlyAvg = 0;
+    for (const sub of activeItems) {
+      if (sub.billingCycle === 'รายเดือน') {
+        monthlyAvg += sub.price;
+      } else if (sub.billingCycle === 'รายปี') {
+        monthlyAvg += sub.price / 12;
+      }
+    }
+    return {
+      activeCount: activeItems.length,
+      monthlyAvg,
+      yearlyEstimate: monthlyAvg * 12,
+      dueSoonCount: items.filter(subscriptionDueSoon).length,
+    };
+  }, [items]);
+
+  const arrangementCounts = useMemo(() => {
+    const map: Record<string, number> = { ทั้งหมด: items.length };
+    for (const arr of SUBSCRIPTION_ARRANGEMENTS) map[arr] = 0;
+    for (const item of items) {
+      map[item.paymentArrangement] = (map[item.paymentArrangement] ?? 0) + 1;
+    }
+    return map;
+  }, [items]);
+
+  const availableArrangements = useMemo(() => {
+    const present = new Set(items.map((i) => i.paymentArrangement));
+    if (arrangementFilter !== 'ทั้งหมด') present.add(arrangementFilter);
+    return SUBSCRIPTION_ARRANGEMENTS.filter((a) => present.has(a));
+  }, [items, arrangementFilter]);
+
+  const availableCycles = useMemo(() => {
+    const present = new Set(items.map((i) => i.billingCycle));
+    if (cycleFilter !== 'ทั้งหมด') present.add(cycleFilter);
+    return SUBSCRIPTION_CYCLES.filter((c) => present.has(c));
+  }, [items, cycleFilter]);
+
+  const availableStatuses = useMemo(() => {
+    const present = new Set(items.map((i) => i.status));
+    if (statusFilter !== 'ทั้งหมด') present.add(statusFilter);
+    return SUBSCRIPTION_STATUSES.filter((s) => present.has(s));
+  }, [items, statusFilter]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items
+      .filter((item) => {
+        if (arrangementFilter !== 'ทั้งหมด' && item.paymentArrangement !== arrangementFilter) {
+          return false;
+        }
+        if (cycleFilter !== 'ทั้งหมด' && item.billingCycle !== cycleFilter) return false;
+        if (statusFilter !== 'ทั้งหมด' && item.status !== statusFilter) return false;
+        if (dueSoonOnly && !subscriptionDueSoon(item)) return false;
+
+        if (q) {
+          const haystack = [item.name, item.paymentMethod, item.accountEmail, item.notes]
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const da =
+          a.status === 'ต่ออายุอยู่' && a.nextBillingDate
+            ? new Date(a.nextBillingDate).getTime()
+            : Number.MAX_SAFE_INTEGER;
+        const db =
+          b.status === 'ต่ออายุอยู่' && b.nextBillingDate
+            ? new Date(b.nextBillingDate).getTime()
+            : Number.MAX_SAFE_INTEGER;
+        if (da !== db) return da - db;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      });
+  }, [items, search, arrangementFilter, cycleFilter, statusFilter, dueSoonOnly]);
+
+  const filteredMonthlyTotal = useMemo(() => {
+    return filteredItems.reduce((sum, sub) => {
+      if (sub.billingCycle === 'รายเดือน') return sum + sub.price;
+      if (sub.billingCycle === 'รายปี') return sum + sub.price / 12;
+      return sum;
+    }, 0);
+  }, [filteredItems]);
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    arrangementFilter !== 'ทั้งหมด' ||
+    cycleFilter !== 'ทั้งหมด' ||
+    statusFilter !== 'ทั้งหมด' ||
+    dueSoonOnly;
+
+  const handleExportCsv = () => {
+    const headers = [
+      'รายการบริการ',
+      'รอบบิล',
+      'วันหมดอายุ / ตัดรอบ',
+      'รูปแบบการจ่าย',
+      'สถานะ',
+      'ราคา (บาท)',
+      'ช่องทางตัดเงิน',
+      'อีเมลบัญชี',
+      'ลิงก์จัดการ',
+      'หมายเหตุ',
+    ];
+    const rows = filteredItems.map((item) => [
+      item.name,
+      item.billingCycle,
+      item.billingCycle === 'รายครั้ง' ? '—' : item.nextBillingDate,
+      item.paymentArrangement,
+      item.status,
+      item.price,
+      item.paymentMethod,
+      item.accountEmail,
+      item.manageUrl,
+      item.notes,
+    ]);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(`bookx-subscriptions-${dateStamp}.csv`, headers, rows);
+  };
+
+  const handleFormSubmit = async (input: SubscriptionInput, editingId?: string) => {
+    if (editingId) {
+      await onUpdate(editingId, input);
+    } else {
+      await onCreate(input);
+    }
+  };
+
+  const renderBillingDate = (item: Subscription) => {
+    if (item.billingCycle === 'รายครั้ง') {
+      return <span className="text-xs text-[#6E6E73]">จ่ายครั้งเดียว</span>;
+    }
+    if (!item.nextBillingDate) {
+      return <span className="text-xs text-[#6E6E73]">—</span>;
+    }
+    const days = daysUntil(item.nextBillingDate);
+    const isUrgent = item.status === 'ต่ออายุอยู่' && days !== null && days >= 0 && days <= 7;
+
+    return (
+      <div className="flex items-center gap-1.5 whitespace-nowrap">
+        <span className={`text-xs ${isUrgent ? 'text-amber-300 font-medium' : 'text-[#D1D1D6]'}`}>
+          {formatThaiDate(item.nextBillingDate)}
+        </span>
+        {isUrgent && days !== null && (
+          <span className="px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-amber-500/15 text-amber-200 border border-amber-400/30">
+            {days === 0 ? 'วันนี้' : `${days} วัน`}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <section className="space-y-4">
+      {/* Top Header & Primary CTA */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="w-7 h-7 rounded-md bg-violet-500/12 border border-violet-400/25 flex items-center justify-center shrink-0">
+              <CreditCard className="w-4 h-4 text-violet-400" />
+            </div>
+            <h1 className="text-lg font-semibold tracking-tight text-[#F5F5F7]">
+              Subscription ทั้งหมด
+            </h1>
+            {stats.dueSoonCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setDueSoonOnly((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-sm text-xs font-medium border transition-colors cursor-pointer ${
+                  dueSoonOnly
+                    ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                    : 'bg-amber-500/10 text-amber-300 border-amber-500/25 hover:border-amber-400/50'
+                }`}
+              >
+                <BellRing className="w-3 h-3" />
+                <span>ใกล้ตัดรอบใน 7 วัน ({stats.dueSoonCount})</span>
+                {dueSoonOnly && <X className="w-3 h-3 ml-0.5" />}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredItems.length === 0}
+            className="h-8 px-3 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:bg-[#222225] hover:border-[#48484A] disabled:opacity-40 text-xs font-medium text-[#D1D1D6] hover:text-[#F5F5F7] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>ส่งออก CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingItem(null);
+              setFormOpen(true);
+            }}
+            className="h-8 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>เพิ่ม Subscription</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Compact 3-Card KPI Strip (PM/SA Recommendation) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="px-3.5 py-2.5 rounded-lg bg-[#1C1C1E] border border-[#2C2C2E]">
+          <p className="text-[11px] text-[#98989D]">บริการที่ต่ออายุอยู่</p>
+          <p className="text-base font-semibold text-[#F5F5F7] tabular-nums mt-1">
+            {stats.activeCount}{' '}
+            <span className="text-xs font-normal text-[#98989D]">จาก {items.length} รายการ</span>
+          </p>
+        </div>
+        <div className="px-3.5 py-2.5 rounded-lg bg-[#1C1C1E] border border-[#2C2C2E]">
+          <p className="text-[11px] text-[#98989D]">ค่าใช้จ่ายเฉลี่ยต่อเดือน</p>
+          <p className="text-base font-semibold text-violet-300 tabular-nums mt-1">
+            {formatBaht(stats.monthlyAvg)}
+            <span className="text-xs font-normal text-[#98989D]"> / เดือน</span>
+          </p>
+        </div>
+        <div className="px-3.5 py-2.5 rounded-lg bg-[#1C1C1E] border border-[#2C2C2E]">
+          <p className="text-[11px] text-[#98989D]">ประมาณการต่อปี</p>
+          <p className="text-base font-semibold text-[#F5F5F7] tabular-nums mt-1">
+            {formatBaht(stats.yearlyEstimate)}
+            <span className="text-xs font-normal text-[#98989D]"> / ปี</span>
+          </p>
+        </div>
+      </div>
+
+      {/* Payment Arrangement Tabs */}
+      <div className="flex items-center gap-1 overflow-x-auto pb-1.5 border-b border-[#2C2C2E]">
+        {(['ทั้งหมด', ...SUBSCRIPTION_ARRANGEMENTS] as const).map((tab) => {
+          const active = arrangementFilter === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setArrangementFilter(tab)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                active
+                  ? 'bg-violet-500/15 text-violet-200 border-violet-400/30'
+                  : 'border-transparent text-[#98989D] hover:text-[#F5F5F7] hover:bg-[#1C1C1E]'
+              }`}
+            >
+              {tab}
+              <span
+                className={`ml-1.5 text-[11px] ${active ? 'text-violet-300' : 'text-[#6E6E73]'}`}
+              >
+                {arrangementCounts[tab] ?? 0}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-3.5 h-3.5 text-[#6E6E73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ค้นหาชื่อบริการ, ช่องทางจ่ายเงิน, อีเมล..."
+            className="w-full h-8 pl-8 pr-8 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98989D] hover:text-[#F5F5F7] cursor-pointer"
+              aria-label="ล้างคำค้นหา"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <select
+          aria-label="รูปแบบการจ่าย"
+          value={arrangementFilter}
+          onChange={(e) =>
+            setArrangementFilter(e.target.value as 'ทั้งหมด' | SubscriptionPaymentArrangement)
+          }
+          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
+        >
+          <option value="ทั้งหมด">รูปแบบการจ่าย: ทั้งหมด</option>
+          {availableArrangements.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="รอบบิล"
+          value={cycleFilter}
+          onChange={(e) => setCycleFilter(e.target.value as 'ทั้งหมด' | SubscriptionBillingCycle)}
+          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
+        >
+          <option value="ทั้งหมด">รอบบิล: ทั้งหมด</option>
+          {availableCycles.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="สถานะ"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'ทั้งหมด' | SubscriptionStatus)}
+          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
+        >
+          <option value="ทั้งหมด">สถานะ: ทั้งหมด</option>
+          {availableStatuses.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setArrangementFilter('ทั้งหมด');
+              setCycleFilter('ทั้งหมด');
+              setStatusFilter('ทั้งหมด');
+              setDueSoonOnly(false);
+            }}
+            className="h-8 px-2.5 rounded-md text-xs text-[#98989D] hover:text-[#F5F5F7] transition-colors cursor-pointer"
+          >
+            ล้างตัวกรอง
+          </button>
+        )}
+      </div>
+
+      {/* Spreadsheet Table View */}
+      {loading ? (
+        <LoadingState message="กำลังจัดเรียงรายการ Subscription ของคุณ..." />
+      ) : filteredItems.length === 0 ? (
+        <div className="py-16 px-4 text-center rounded-lg bg-[#1C1C1E] border border-[#2C2C2E]">
+          <CreditCard className="w-8 h-8 text-[#6E6E73] mx-auto mb-2.5 stroke-[1.5]" />
+          <p className="text-sm font-medium text-[#F5F5F7]">ไม่พบรายการ Subscription</p>
+          <p className="text-xs text-[#98989D] mt-1">
+            {hasActiveFilters
+              ? 'ลองปรับคำค้นหาหรือล้างตัวกรองเพื่อดูรายการทั้งหมด'
+              : 'เริ่มต้นเพิ่มบริการรายเดือนหรือรายปีที่ใช้งานอยู่'}
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-[#2C2C2E] border-t-2 border-t-violet-400/60 bg-[#1C1C1E] overflow-hidden shadow-sm shadow-black/20">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[840px]">
+              <thead>
+                <tr className="bg-[#222225] border-b border-[#2C2C2E] text-[12px] font-medium text-[#D1D1D6]">
+                  <th className="py-2.5 px-3 w-11 text-center border-r border-[#2A2A2D]">#</th>
+                  <th className="py-2.5 px-3.5 border-r border-[#2A2A2D]">รายการบริการ</th>
+                  <th className="py-2.5 px-3.5 w-44 border-r border-[#2A2A2D]">ช่องทางตัดเงิน</th>
+                  <th className="py-2.5 px-3.5 w-24 text-center border-r border-[#2A2A2D]">
+                    รอบบิล
+                  </th>
+                  <th className="py-2.5 px-3.5 w-40 border-r border-[#2A2A2D]">
+                    วันหมดอายุ / ตัดรอบ
+                  </th>
+                  <th className="py-2.5 px-3.5 w-28 text-center border-r border-[#2A2A2D]">
+                    รูปแบบการจ่าย
+                  </th>
+                  <th className="py-2.5 px-3.5 w-28 text-center border-r border-[#2A2A2D]">
+                    สถานะ
+                  </th>
+                  <th className="py-2.5 px-3.5 w-28 text-right">ราคา</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#2A2A2D] text-[13px]">
+                {filteredItems.map((item, idx) => {
+                  const isDueSoon = subscriptionDueSoon(item);
+                  const isCancelled = item.status === 'ยกเลิกแล้ว';
+                  return (
+                    <tr
+                      key={item.id}
+                      onClick={() => {
+                        setEditingItem(item);
+                        setFormOpen(true);
+                      }}
+                      className={`odd:bg-[#1C1C1E] even:bg-[#171719] hover:bg-[#27272B]/90 transition-colors cursor-pointer ${
+                        isDueSoon ? 'border-l-2 border-l-amber-400/80' : ''
+                      } ${isCancelled ? 'opacity-60 hover:opacity-100' : ''}`}
+                    >
+                      <td className="py-2.5 px-3 text-center text-xs text-[#6E6E73] tabular-nums border-r border-[#2A2A2D]/60">
+                        {idx + 1}
+                      </td>
+
+                      <td className="py-2.5 px-3.5 border-r border-[#2A2A2D]/60">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-[#F5F5F7] truncate">{item.name}</span>
+                            {item.manageUrl && (
+                              <a
+                                href={item.manageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-[#98989D] hover:text-violet-300 p-0.5 shrink-0"
+                                title="เปิดหน้าจัดการบริการ"
+                                aria-label={`เปิดหน้าจัดการ ${item.name}`}
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                          {item.accountEmail && (
+                            <p className="text-[11px] text-[#98989D] truncate">
+                              {item.accountEmail}
+                            </p>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 px-3.5 text-xs text-[#98989D] border-r border-[#2A2A2D]/60">
+                        {item.paymentMethod || '—'}
+                      </td>
+
+                      <td className="py-2.5 px-3.5 text-center text-xs text-[#D1D1D6] border-r border-[#2A2A2D]/60 whitespace-nowrap">
+                        {item.billingCycle}
+                      </td>
+
+                      <td className="py-2.5 px-3.5 border-r border-[#2A2A2D]/60">
+                        {renderBillingDate(item)}
+                      </td>
+
+                      <td className="py-2.5 px-3.5 text-center border-r border-[#2A2A2D]/60">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-sm text-[11px] font-medium border whitespace-nowrap ${SUBSCRIPTION_ARRANGEMENT_STYLES[item.paymentArrangement]}`}
+                        >
+                          {item.paymentArrangement}
+                        </span>
+                      </td>
+
+                      <td className="py-2.5 px-3.5 text-center border-r border-[#2A2A2D]/60">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-sm text-[11px] font-medium border whitespace-nowrap ${SUBSCRIPTION_STATUS_STYLES[item.status]}`}
+                        >
+                          {item.status}
+                        </span>
+                      </td>
+
+                      <td className="py-2.5 px-3.5 text-right font-medium text-[#F5F5F7] tabular-nums whitespace-nowrap">
+                        {formatBaht(item.price)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-[#222225] border-t border-[#2C2C2E] text-xs font-medium">
+                  <td colSpan={7} className="py-2.5 px-3.5 text-right text-[#98989D]">
+                    เฉลี่ยต่อเดือนที่แสดง ({filteredItems.length} รายการ)
+                  </td>
+                  <td className="py-2.5 px-3.5 text-right text-violet-300 text-sm font-semibold tabular-nums whitespace-nowrap">
+                    {formatBaht(filteredMonthlyTotal)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Modal */}
+      <SubscriptionFormModal
+        open={formOpen}
+        editingItem={editingItem}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingItem(null);
+        }}
+        onSubmit={handleFormSubmit}
+        onDelete={onDelete}
+      />
+    </section>
+  );
+}
