@@ -67,6 +67,24 @@ export const CREDIT_CARD_PRESETS: CardCyclePreset[] = [
     dueMonthOffset: 1,
     ruleSummary: 'ตัดรอบ 20 ทุกเดือน · จ่ายไม่เกิน 9 เดือนถัดไป',
   },
+  {
+    key: 'Shopee SPayLater',
+    label: 'SPayLater',
+    defaultTitle: 'Shopee SPayLater',
+    statementDay: 25,
+    dueDay: 5,
+    dueMonthOffset: 1,
+    ruleSummary: 'ตัดรอบ 25 ทุกเดือน · จ่ายไม่เกิน 5 เดือนถัดไป',
+  },
+  {
+    key: 'SEasyCash',
+    label: 'SEasyCash',
+    defaultTitle: 'SEasyCash',
+    statementDay: 21,
+    dueDay: 1,
+    dueMonthOffset: 1,
+    ruleSummary: 'ตัดรอบ 21 ทุกเดือน · จ่ายไม่เกิน 1 เดือนถัดไป',
+  },
 ];
 
 function toIsoDate(year: number, monthIndex0: number, day: number): string {
@@ -105,6 +123,108 @@ export function computeCardCycle(
 export function currentYearMonth(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function nextYearMonth(yearMonth: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(yearMonth.trim());
+  if (!match) return yearMonth;
+  const d = new Date(Number(match[1]), Number(match[2]), 1); // monthIdx + 1
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export const POST_CUTOFF_TAG = '[หลังตัดรอบ]';
+const POST_CUTOFF_TAG_RE = /\[หลังตัดรอบ(?::(\d{4}-\d{2}))?\]/g;
+
+/**
+ * Extract the origin month (YYYY-MM) from a post-cutoff tag `[หลังตัดรอบ:YYYY-MM]`.
+ * Legacy `[หลังตัดรอบ]` without a month returns `'legacy'`.
+ */
+export function getPostCutoffOriginMonth(notes: string | undefined | null): string | null {
+  if (!notes) return null;
+  const m = /\[หลังตัดรอบ(?::(\d{4}-\d{2}))?\]/.exec(notes);
+  if (!m) return null;
+  return m[1] ?? 'legacy';
+}
+
+export function hasPostCutoffTag(notes: string | undefined | null): boolean {
+  return getPostCutoffOriginMonth(notes) !== null;
+}
+
+export function stripPostCutoffTag(notes: string | undefined | null): string {
+  if (!notes) return '';
+  return notes.replace(POST_CUTOFF_TAG_RE, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+export function setPostCutoffOriginTag(
+  notes: string | undefined | null,
+  originMonth: string | null
+): string {
+  const clean = stripPostCutoffTag(notes);
+  if (!originMonth) return clean;
+  const tag = `[หลังตัดรอบ:${originMonth}]`;
+  return clean ? `${tag} ${clean}` : tag;
+}
+
+/**
+ * Effective statement month (YYYY-MM) for a bill:
+ * If `statementDate` is set (e.g. 2027-01-17 for KTC 18 Dec - 17 Jan), that statement date's
+ * YYYY-MM is the true statement cycle month — even if the bill was originally created in Dec.
+ */
+export function getEffectiveBillingMonth(bill: {
+  billingMonth: string;
+  statementDate?: string;
+}): string {
+  const st = bill.statementDate?.trim() ?? '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(st)) {
+    return st.slice(0, 7);
+  }
+  return bill.billingMonth;
+}
+
+/**
+ * Determine whether a bill should be treated as "post-cutoff (carried to next cycle)"
+ * when viewing `selectedMonth`.
+ */
+export function isBillAfterCutoff(
+  bill: {
+    billingMonth: string;
+    statementDate?: string;
+    notes?: string;
+  },
+  selectedMonth: string
+): boolean {
+  if (selectedMonth === 'ทั้งหมด') return false;
+  const effectiveMonth = getEffectiveBillingMonth(bill);
+
+  // Saved under selectedMonth, but its statementDate falls in a later month (e.g. 18 Dec - 17 Jan)
+  if (bill.billingMonth === selectedMonth && effectiveMonth > selectedMonth) {
+    return true;
+  }
+
+  const origin = getPostCutoffOriginMonth(bill.notes);
+  if (!origin) return false;
+  if (origin === 'legacy') {
+    return effectiveMonth === selectedMonth;
+  }
+  return origin === selectedMonth && effectiveMonth !== selectedMonth;
+}
+
+/**
+ * Whether a bill belongs in the `selectedMonth` view (either in-cycle for `selectedMonth`
+ * OR deferred post-cutoff from `selectedMonth` into the next month).
+ */
+export function isBillVisibleInMonth(
+  bill: {
+    billingMonth: string;
+    statementDate?: string;
+    notes?: string;
+  },
+  selectedMonth: string
+): boolean {
+  if (selectedMonth === 'ทั้งหมด') return true;
+  const effectiveMonth = getEffectiveBillingMonth(bill);
+  if (effectiveMonth === selectedMonth) return true;
+  return isBillAfterCutoff(bill, selectedMonth);
 }
 
 export function formatThaiMonth(yearMonth: string): string {

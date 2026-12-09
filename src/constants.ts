@@ -283,6 +283,8 @@ export function createDemoBills(): Bill[] {
   const ktcCycle = computeCardCycle(CREDIT_CARD_PRESETS[0], ym);
   const kbankCycle = computeCardCycle(CREDIT_CARD_PRESETS[1], ym);
   const ttbCycle = computeCardCycle(CREDIT_CARD_PRESETS[2], ym);
+  const spayCycle = computeCardCycle(CREDIT_CARD_PRESETS[3], ym);
+  const seasyCycle = computeCardCycle(CREDIT_CARD_PRESETS[4], ym);
 
   return [
     {
@@ -387,9 +389,9 @@ export function createDemoBills(): Bill[] {
       title: 'Shopee SPayLater (Demo)',
       provider: 'Shopee SPayLater',
       billingMonth: ym,
-      cycleStartDate: '',
-      statementDate: '',
-      dueDate: offsetDate(10),
+      cycleStartDate: spayCycle.cycleStartDate,
+      statementDate: spayCycle.statementDate,
+      dueDate: spayCycle.dueDate,
       totalAmount: 2650,
       status: 'รอจ่าย',
       splits: [
@@ -408,7 +410,7 @@ export function createDemoBills(): Bill[] {
           settled: false,
         },
       ],
-      notes: 'บิลผ่อนชำระ Shopee SPayLater',
+      notes: 'ตัดรอบวันที่ 25 ทุกเดือน จ่ายไม่เกินวันที่ 5 เดือนถัดไป',
       createdAt: now,
       updatedAt: now,
     },
@@ -417,9 +419,9 @@ export function createDemoBills(): Bill[] {
       title: 'SEasyCash (Demo)',
       provider: 'SEasyCash',
       billingMonth: ym,
-      cycleStartDate: '',
-      statementDate: '',
-      dueDate: offsetDate(15),
+      cycleStartDate: seasyCycle.cycleStartDate,
+      statementDate: seasyCycle.statementDate,
+      dueDate: seasyCycle.dueDate,
       totalAmount: 3500,
       status: 'รอจ่าย',
       splits: [
@@ -431,7 +433,7 @@ export function createDemoBills(): Bill[] {
           settled: true,
         },
       ],
-      notes: 'รายการค่างวด SEasyCash',
+      notes: 'ตัดรอบวันที่ 21 ทุกเดือน จ่ายไม่เกินวันที่ 1 เดือนถัดไป',
       createdAt: now,
       updatedAt: now,
     },

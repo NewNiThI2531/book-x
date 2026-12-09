@@ -8,6 +8,11 @@ import {
   formatBaht,
   formatShortDayMonth,
   formatThaiDate,
+  formatThaiMonth,
+  isBillAfterCutoff,
+  nextYearMonth,
+  setPostCutoffOriginTag,
+  stripPostCutoffTag,
 } from '../lib/format';
 import type { Bill, BillInput, BillPerson, BillSplit, BillStatus } from '../types';
 import { Modal } from './Modal';
@@ -32,6 +37,7 @@ interface BillDraft {
   splits: EditableSplit[];
   manualTotalStr: string;
   notes: string;
+  isPostCutoff: boolean;
   showAdvanced: boolean;
 }
 
@@ -64,9 +70,20 @@ function makeEmptySplit(person: BillPerson = 'ตัวเอง'): EditableSpli
   };
 }
 
+function todayIsoLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function makeDraft(billingMonth: string, providerKey = ''): BillDraft {
   const preset = CREDIT_CARD_PRESETS.find((p) => p.key === providerKey);
   const cycle = preset ? computeCardCycle(preset, billingMonth) : null;
+  const todayIso = todayIsoLocal();
+  const autoPostCutoff = Boolean(
+    cycle?.statementDate &&
+      todayIso.slice(0, 7) === billingMonth &&
+      todayIso > cycle.statementDate
+  );
   return {
     id: crypto.randomUUID(),
     title: preset ? preset.defaultTitle : providerKey,
@@ -79,6 +96,7 @@ function makeDraft(billingMonth: string, providerKey = ''): BillDraft {
     splits: [makeEmptySplit('ตัวเอง')],
     manualTotalStr: '',
     notes: '',
+    isPostCutoff: autoPostCutoff,
     showAdvanced: false,
   };
 }
@@ -120,7 +138,13 @@ export function BillFormModal({
       const isCustom =
         Boolean(editingItem.provider) && !BILL_PROVIDERS.includes(editingItem.provider);
       const splitsSum = editingItem.splits.reduce((acc, s) => acc + s.amount, 0);
-      setBillingMonth(editingItem.billingMonth || currentYearMonth());
+      const deferredInCurrentView = isBillAfterCutoff(editingItem, defaultMonth);
+      // If editing a post-cutoff item while viewing its origin month, show the origin month + isPostCutoff=true
+      setBillingMonth(
+        deferredInCurrentView && defaultMonth !== 'ทั้งหมด'
+          ? defaultMonth
+          : editingItem.billingMonth || currentYearMonth()
+      );
       setDrafts([
         {
           id: editingItem.id,
@@ -145,7 +169,8 @@ export function BillFormModal({
             editingItem.totalAmount > 0 && Math.abs(editingItem.totalAmount - splitsSum) > 0.009
               ? String(editingItem.totalAmount)
               : '',
-          notes: editingItem.notes,
+          notes: stripPostCutoffTag(editingItem.notes),
+          isPostCutoff: deferredInCurrentView,
           showAdvanced: false,
         },
       ]);
@@ -174,6 +199,12 @@ export function BillFormModal({
 
     if (matchedPreset) {
       const cycle = computeCardCycle(matchedPreset, billingMonth);
+      const todayIso = todayIsoLocal();
+      const autoPostCutoff = Boolean(
+        cycle.statementDate &&
+          todayIso.slice(0, 7) === billingMonth &&
+          todayIso > cycle.statementDate
+      );
       updateDraft(draft.id, {
         provider: nextProvider,
         customProvider: '',
@@ -181,6 +212,7 @@ export function BillFormModal({
         cycleStartDate: cycle.cycleStartDate,
         statementDate: cycle.statementDate,
         dueDate: cycle.dueDate,
+        isPostCutoff: autoPostCutoff,
       });
     } else {
       updateDraft(draft.id, {
@@ -192,6 +224,7 @@ export function BillFormModal({
             : draft.title,
         cycleStartDate: '',
         statementDate: '',
+        isPostCutoff: false,
       });
     }
   };
@@ -199,16 +232,23 @@ export function BillFormModal({
   const handleMonthChange = (nextMonth: string) => {
     setBillingMonth(nextMonth);
     if (!nextMonth) return;
+    const todayIso = todayIsoLocal();
     setDrafts((prev) =>
       prev.map((d) => {
         const preset = CREDIT_CARD_PRESETS.find((p) => p.key === d.provider);
-        if (!preset) return d;
+        if (!preset) return { ...d, isPostCutoff: false };
         const cycle = computeCardCycle(preset, nextMonth);
+        const autoPostCutoff = Boolean(
+          cycle.statementDate &&
+            todayIso.slice(0, 7) === nextMonth &&
+            todayIso > cycle.statementDate
+        );
         return {
           ...d,
           cycleStartDate: cycle.cycleStartDate,
           statementDate: cycle.statementDate,
           dueDate: cycle.dueDate,
+          isPostCutoff: autoPostCutoff,
         };
       })
     );
@@ -297,17 +337,42 @@ export function BillFormModal({
           ? parsedManual
           : cleanSplits.reduce((acc, s) => acc + s.amount, 0);
 
+      const matchedPreset = CREDIT_CARD_PRESETS.find((p) => p.key === resolvedProvider);
+      let finalBillingMonth = targetMonth;
+      let finalCycleStart = d.cycleStartDate;
+      let finalStatement = d.statementDate;
+      let finalDue = d.dueDate;
+
+      if (d.isPostCutoff) {
+        finalBillingMonth = nextYearMonth(targetMonth);
+        if (matchedPreset) {
+          const nextCycle = computeCardCycle(matchedPreset, finalBillingMonth);
+          finalCycleStart = nextCycle.cycleStartDate;
+          finalStatement = nextCycle.statementDate;
+          finalDue = nextCycle.dueDate;
+        }
+      } else if (finalStatement && /^\d{4}-\d{2}-\d{2}/.test(finalStatement)) {
+        // Keep billingMonth aligned with manually edited statementDate
+        finalBillingMonth = finalStatement.slice(0, 7);
+      } else if (matchedPreset && editingItem && editingItem.billingMonth !== targetMonth) {
+        // User unchecked post-cutoff on a deferred item -> restore targetMonth's preset cycle
+        const curCycle = computeCardCycle(matchedPreset, targetMonth);
+        finalCycleStart = curCycle.cycleStartDate;
+        finalStatement = curCycle.statementDate;
+        finalDue = curCycle.dueDate;
+      }
+
       payloads.push({
         title: resolvedTitle,
         provider: resolvedProvider,
-        billingMonth: targetMonth,
-        cycleStartDate: d.cycleStartDate,
-        statementDate: d.statementDate,
-        dueDate: d.dueDate,
+        billingMonth: finalBillingMonth,
+        cycleStartDate: finalCycleStart,
+        statementDate: finalStatement,
+        dueDate: finalDue,
         totalAmount,
         status: d.status,
         splits: cleanSplits,
-        notes: d.notes.trim(),
+        notes: setPostCutoffOriginTag(d.notes.trim(), d.isPostCutoff ? targetMonth : null),
       });
     }
 
@@ -484,6 +549,46 @@ export function BillFormModal({
                         : ''}
                       {draft.dueDate ? ` · จ่ายไม่เกิน ${formatThaiDate(draft.dueDate)}` : ''}
                     </span>
+                  )}
+                </div>
+
+                {/* In-Cycle vs Post-Cutoff Toggle */}
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                    <span className="text-[11px] text-[#98989D]">ช่วงรอบตัดบิล:</span>
+                    <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex items-center p-0.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => updateDraft(draft.id, { isPostCutoff: false })}
+                        className={`min-h-[38px] sm:min-h-[30px] px-2.5 py-1 rounded-sm font-medium transition-colors cursor-pointer ${
+                          !draft.isPostCutoff
+                            ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/35'
+                            : 'text-[#8E8E93] hover:text-[#F5F5F7] border border-transparent'
+                        }`}
+                      >
+                        รอบบิลปัจจุบัน
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateDraft(draft.id, { isPostCutoff: true })}
+                        className={`min-h-[38px] sm:min-h-[30px] px-2.5 py-1 rounded-sm font-medium transition-colors cursor-pointer ${
+                          draft.isPostCutoff
+                            ? 'bg-violet-500/15 text-violet-200 border border-violet-400/35'
+                            : 'text-[#8E8E93] hover:text-[#F5F5F7] border border-transparent'
+                        }`}
+                      >
+                        รอบบิลถัดไป (หลังตัดรอบ)
+                      </button>
+                    </div>
+                  </div>
+                  {draft.isPostCutoff && (
+                    <p className="text-[11px] text-violet-300 bg-violet-500/10 border border-violet-400/25 rounded-md px-2.5 py-1.5">
+                      ไม่รวมในยอดจ่ายเดือนนี้ — ระบบจะย้ายไปรอบบิล{' '}
+                      <strong className="text-violet-100">
+                        {formatThaiMonth(nextYearMonth(billingMonth || currentYearMonth()))}
+                      </strong>{' '}
+                      และปรับวันครบกำหนดให้อัตโนมัติ
+                    </p>
                   )}
                 </div>
 

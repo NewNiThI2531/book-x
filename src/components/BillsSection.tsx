@@ -5,6 +5,7 @@ import {
   Download,
   Edit3,
   GitFork,
+  History,
   Plus,
   Receipt,
   Search,
@@ -27,9 +28,16 @@ import {
   formatShortDayMonth,
   formatThaiDate,
   formatThaiMonth,
+  getEffectiveBillingMonth,
+  isBillAfterCutoff,
+  isBillVisibleInMonth,
+  nextYearMonth,
+  stripPostCutoffTag,
 } from '../lib/format';
 import type { Bill, BillInput, BillPerson, BillStatus } from '../types';
 import { BillFormModal } from './BillFormModal';
+import { BillsHistoryView } from './BillsHistoryView';
+import { BillsProviderSummary } from './BillsProviderSummary';
 import { BillsTreeView } from './BillsTreeView';
 import { LoadingState } from './LoadingState';
 
@@ -68,8 +76,10 @@ export function BillsSection({
   const [personFilter, setPersonFilter] = useState<'ทั้งหมด' | BillPerson>('ทั้งหมด');
   const [providerFilter, setProviderFilter] = useState<string>('ทั้งหมด');
   const [statusFilter, setStatusFilter] = useState<'ทั้งหมด' | BillStatus>('ทั้งหมด');
+  const [cutoffFilter, setCutoffFilter] = useState<'ทั้งหมด' | 'in_cycle' | 'post_cutoff'>('in_cycle');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'table' | 'tree'>('table');
+  const [showHistory, setShowHistory] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -84,18 +94,27 @@ export function BillsSection({
     setFormOpen(true);
   };
 
-  const availableMonths = useMemo(() => {
-    const set = new Set<string>([currentYearMonth()]);
-    for (const b of items) {
-      if (b.billingMonth) set.add(b.billingMonth);
-    }
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [items]);
+  const thisMonth = currentYearMonth();
+  const upcomingMonth = nextYearMonth(thisMonth);
+
+  // Separate active (current & upcoming cycles) from past-month archived history
+  const activeItems = useMemo(() => {
+    return items.filter((b) => {
+      const eff = getEffectiveBillingMonth(b);
+      return !eff || eff >= thisMonth;
+    });
+  }, [items, thisMonth]);
+
+  const historyItems = useMemo(() => {
+    return items.filter((b) => {
+      const eff = getEffectiveBillingMonth(b);
+      return Boolean(eff && eff < thisMonth);
+    });
+  }, [items, thisMonth]);
 
   const billsInSelectedMonth = useMemo(() => {
-    if (selectedMonth === 'ทั้งหมด') return items;
-    return items.filter((b) => b.billingMonth === selectedMonth);
-  }, [items, selectedMonth]);
+    return activeItems.filter((b) => isBillVisibleInMonth(b, selectedMonth));
+  }, [activeItems, selectedMonth]);
 
   const availableProviders = useMemo(() => {
     const set = new Set<string>();
@@ -122,7 +141,10 @@ export function BillsSection({
   }, [billsInSelectedMonth, providerFilter]);
 
   const summary = useMemo(() => {
-    const total = monthItems.reduce((acc, b) => acc + (Number(b.totalAmount) || 0), 0);
+    let inCycleTotal = 0;
+    let inCycleCount = 0;
+    let postCutoffTotal = 0;
+    let postCutoffCount = 0;
     const byPerson: Record<BillPerson, { total: number; pending: number }> = {
       ตัวเอง: { total: 0, pending: 0 },
       แฟน: { total: 0, pending: 0 },
@@ -131,6 +153,14 @@ export function BillsSection({
     };
 
     for (const bill of monthItems) {
+      const amount = Number(bill.totalAmount) || 0;
+      if (isBillAfterCutoff(bill, selectedMonth)) {
+        postCutoffTotal += amount;
+        postCutoffCount += 1;
+        continue;
+      }
+      inCycleTotal += amount;
+      inCycleCount += 1;
       for (const sp of bill.splits) {
         const bucket = byPerson[sp.person] ?? byPerson['อื่นๆ'];
         bucket.total += Number(sp.amount) || 0;
@@ -140,13 +170,24 @@ export function BillsSection({
       }
     }
 
-    return { total, byPerson };
-  }, [monthItems]);
+    return {
+      total: inCycleTotal,
+      inCycleCount,
+      postCutoffTotal,
+      postCutoffCount,
+      byPerson,
+    };
+  }, [monthItems, selectedMonth]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return monthItems.filter((bill) => {
       if (statusFilter !== 'ทั้งหมด' && bill.status !== statusFilter) return false;
+      if (cutoffFilter !== 'ทั้งหมด') {
+        const afterCutoff = isBillAfterCutoff(bill, selectedMonth);
+        if (cutoffFilter === 'in_cycle' && afterCutoff) return false;
+        if (cutoffFilter === 'post_cutoff' && !afterCutoff) return false;
+      }
       if (
         personFilter !== 'ทั้งหมด' &&
         !bill.splits.some((sp) => sp.person === personFilter)
@@ -166,21 +207,33 @@ export function BillsSection({
       }
       return true;
     });
-  }, [monthItems, statusFilter, personFilter, search]);
+  }, [monthItems, statusFilter, cutoffFilter, selectedMonth, personFilter, search]);
 
-  const filteredTotal = useMemo(
-    () => filteredItems.reduce((acc, b) => acc + (Number(b.totalAmount) || 0), 0),
-    [filteredItems]
-  );
+  const filteredTotals = useMemo(() => {
+    let inCycle = 0;
+    let postCutoff = 0;
+    for (const b of filteredItems) {
+      const amt = Number(b.totalAmount) || 0;
+      if (isBillAfterCutoff(b, selectedMonth)) {
+        postCutoff += amt;
+      } else {
+        inCycle += amt;
+      }
+    }
+    return { inCycle, postCutoff, all: inCycle + postCutoff };
+  }, [filteredItems, selectedMonth]);
 
   const hasActiveFilters =
     Boolean(search.trim()) ||
     personFilter !== 'ทั้งหมด' ||
     providerFilter !== 'ทั้งหมด' ||
-    statusFilter !== 'ทั้งหมด';
+    statusFilter !== 'ทั้งหมด' ||
+    cutoffFilter !== 'ทั้งหมด';
 
   const activeMobileFilterCount =
-    (providerFilter !== 'ทั้งหมด' ? 1 : 0) + (statusFilter !== 'ทั้งหมด' ? 1 : 0);
+    (providerFilter !== 'ทั้งหมด' ? 1 : 0) +
+    (statusFilter !== 'ทั้งหมด' ? 1 : 0) +
+    (cutoffFilter !== 'ทั้งหมด' ? 1 : 0);
 
   const isBillBusy = (billId: string) =>
     updatingStatusId === billId || Boolean(togglingKey?.startsWith(`${billId}:`));
@@ -205,6 +258,24 @@ export function BillsSection({
       console.error('Failed to update bill status:', err);
     } finally {
       setUpdatingStatusId(null);
+    }
+  };
+
+  const handleMarkProviderPaid = async (_provider: string, billsToPay: Bill[]) => {
+    for (const bill of billsToPay) {
+      if (bill.status !== 'รอจ่าย') continue;
+      await onUpdate(bill.id, {
+        title: bill.title,
+        provider: bill.provider,
+        billingMonth: bill.billingMonth,
+        cycleStartDate: bill.cycleStartDate,
+        statementDate: bill.statementDate,
+        dueDate: bill.dueDate,
+        totalAmount: bill.totalAmount,
+        status: 'จ่ายแล้ว',
+        splits: bill.splits,
+        notes: bill.notes,
+      });
     }
   };
 
@@ -235,9 +306,46 @@ export function BillsSection({
     }
   };
 
+  // Read-only status summary by provider (paid vs unpaid) for the active view
+  const readOnlyPaymentStatus = useMemo(() => {
+    const unpaidProviders = new Set<string>();
+    const paidProviders = new Set<string>();
+    let unpaidCount = 0;
+    let paidCount = 0;
+
+    const shortName = (prov: string) => {
+      const preset = CREDIT_CARD_PRESETS.find((p) => p.key === prov);
+      return preset ? preset.label : prov || 'อื่นๆ';
+    };
+
+    for (const b of billsInSelectedMonth) {
+      if (cutoffFilter === 'in_cycle' && isBillAfterCutoff(b, selectedMonth)) continue;
+      if (cutoffFilter === 'post_cutoff' && !isBillAfterCutoff(b, selectedMonth)) continue;
+      const label = shortName(b.provider);
+      if (b.status === 'รอจ่าย') {
+        unpaidCount += 1;
+        unpaidProviders.add(label);
+      } else {
+        paidCount += 1;
+        paidProviders.add(label);
+      }
+    }
+    // If a provider still has any unpaid bill, keep it in unpaid only
+    for (const p of unpaidProviders) {
+      paidProviders.delete(p);
+    }
+    return {
+      unpaidList: Array.from(unpaidProviders),
+      paidList: Array.from(paidProviders),
+      unpaidCount,
+      paidCount,
+    };
+  }, [billsInSelectedMonth, cutoffFilter, selectedMonth]);
+
   const handleExportCsv = () => {
     const headers = [
       'รอบบิล',
+      'ช่วงรอบตัดบิล',
       'ชื่อบิล',
       'ผู้ให้บริการ',
       'วันเริ่มรอบใช้จ่าย',
@@ -250,6 +358,7 @@ export function BillsSection({
     ];
     const rows = filteredItems.map((b) => [
       b.billingMonth,
+      isBillAfterCutoff(b, selectedMonth) ? 'หลังตัดรอบ (ยกไปรอบหน้า)' : 'ในรอบตัดบิล',
       b.title,
       b.provider,
       b.cycleStartDate,
@@ -263,7 +372,7 @@ export function BillsSection({
             `${s.person}: ${s.amount} (${s.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}${s.note ? ` - ${s.note}` : ''})`
         )
         .join(' | '),
-      b.notes,
+      stripPostCutoffTag(b.notes),
     ]);
     const suffix = selectedMonth === 'ทั้งหมด' ? 'all' : selectedMonth;
     downloadCsv(`bookx-bills-${suffix}.csv`, headers, rows);
@@ -277,6 +386,35 @@ export function BillsSection({
     }
   };
 
+  if (showHistory) {
+    return (
+      <>
+        <BillsHistoryView
+          historyItems={historyItems}
+          onBack={() => setShowHistory(false)}
+          onEditBill={(bill) => {
+            setEditingItem(bill);
+            setFormOpen(true);
+          }}
+        />
+        <BillFormModal
+          open={formOpen}
+          editingItem={editingItem}
+          defaultMonth={editingItem?.billingMonth || thisMonth}
+          initialProvider={quickProvider}
+          onClose={() => {
+            setFormOpen(false);
+            setEditingItem(null);
+            setQuickProvider(undefined);
+          }}
+          onSubmit={handleFormSubmit}
+          onSubmitMany={onCreateMany}
+          onDelete={onDelete}
+        />
+      </>
+    );
+  }
+
   return (
     <section className="space-y-4">
       {/* Top Summary & Primary CTA */}
@@ -289,30 +427,38 @@ export function BillsSection({
             <h1 className="text-lg font-semibold tracking-tight text-[#F5F5F7]">
               บิล / รายจ่าย
             </h1>
-            <select
-              aria-label="เลือกรอบบิลเดือน"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="h-7 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:outline-none text-xs font-medium text-[#F5F5F7]"
-            >
-              <option value="ทั้งหมด">ทุกเดือน</option>
-              {availableMonths.map((ym) => (
-                <option key={ym} value={ym}>
-                  {formatThaiMonth(ym)}
-                </option>
-              ))}
-            </select>
           </div>
           <p className="text-xs sm:text-sm text-[#98989D]">
-            ยอดรวมบิล{' '}
-            <strong className="text-[#F5F5F7] font-semibold">{monthItems.length}</strong> รายการ ·{' '}
+            ในรอบนี้{' '}
+            <strong className="text-[#F5F5F7] font-semibold">{summary.inCycleCount}</strong> รายการ ·{' '}
             <strong className="text-emerald-300 font-semibold tabular-nums">
               {formatBaht(summary.total)}
             </strong>
+            {summary.postCutoffCount > 0 && (
+              <>
+                {' · '}
+                <span className="text-violet-300 font-medium tabular-nums">
+                  หลังตัดรอบ {summary.postCutoffCount} รายการ ({formatBaht(summary.postCutoffTotal)})
+                </span>
+              </>
+            )}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowHistory(true)}
+            className="h-9 px-3 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:bg-[#222225] hover:border-violet-400/45 text-xs font-medium text-[#D1D1D6] hover:text-violet-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5 text-violet-300" />
+            <span>ประวัติรอบก่อน</span>
+            {historyItems.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-sm text-[10px] bg-violet-500/15 text-violet-200 tabular-nums">
+                {historyItems.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={handleExportCsv}
@@ -339,13 +485,13 @@ export function BillsSection({
           <button
             type="button"
             onClick={() => openQuickAdd()}
-            className="h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/35 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-sm"
+            className="md:hidden h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/35 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            <span>เพิ่มบิล / รายจ่าย</span>
+            <span>เพิ่มบิล</span>
           </button>
-          <span className="text-[11px] text-[#6E6E73] hidden sm:inline mx-1 shrink-0">
-            หรือเลือกบัตรทันที:
+          <span className="text-[11px] text-[#8E8E93] hidden md:inline mr-1 shrink-0">
+            เพิ่มด่วนตามบัตร:
           </span>
           {[
             { key: 'KTC (Krungthai Card)', label: '+ KTC' },
@@ -365,6 +511,27 @@ export function BillsSection({
           ))}
         </div>
       </div>
+
+      {/* Per-Provider Statement Summary & Post-Cutoff Split */}
+      {!loading && (
+        <BillsProviderSummary
+          allItems={activeItems}
+          selectedMonth={selectedMonth}
+          activeProvider={providerFilter}
+          activeCutoff={cutoffFilter}
+          onSelectProvider={(prov, nextCutoff) => {
+            setProviderFilter(prov);
+            if (nextCutoff === 'post_cutoff') {
+              setCutoffFilter('post_cutoff');
+            } else if (selectedMonth === thisMonth) {
+              setCutoffFilter('in_cycle');
+            } else if (nextCutoff) {
+              setCutoffFilter(nextCutoff);
+            }
+          }}
+          onMarkProviderPaid={handleMarkProviderPaid}
+        />
+      )}
 
       {/* Compact Per-Person Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -416,26 +583,55 @@ export function BillsSection({
         })}
       </div>
 
-      {/* Person Tabs + Filter Bar */}
+      {/* Person Tabs + Read-Only Paid/Unpaid Summary Strip + Filter Bar */}
       <div className="space-y-2">
-        <div className="w-full md:w-auto flex items-center gap-1 p-1 rounded-md bg-[#1A1A1C] border border-[#2C2C2E] overflow-x-auto no-scrollbar">
-          {(['ทั้งหมด', ...BILL_PERSONS] as const).map((tab) => {
-            const active = personFilter === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setPersonFilter(tab)}
-                className={`flex-1 md:flex-initial min-h-[36px] px-3 py-1.5 rounded-sm text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
-                  active
-                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30'
-                    : 'border-transparent text-[#98989D] hover:text-[#F5F5F7]'
-                }`}
-              >
-                {tab === 'ทั้งหมด' ? 'ทุกคน' : tab}
-              </button>
-            );
-          })}
+        <div className="w-full flex flex-col lg:flex-row lg:items-center justify-between gap-2 p-1 rounded-md bg-[#1A1A1C] border border-[#2C2C2E]">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {(['ทั้งหมด', ...BILL_PERSONS] as const).map((tab) => {
+              const active = personFilter === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setPersonFilter(tab)}
+                  className={`flex-1 md:flex-initial min-h-[36px] px-3 py-1.5 rounded-sm text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                    active
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30'
+                      : 'border-transparent text-[#98989D] hover:text-[#F5F5F7]'
+                  }`}
+                >
+                  {tab === 'ทั้งหมด' ? 'ทุกคน' : tab}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Read-only Paid vs Unpaid Provider Status */}
+          {(readOnlyPaymentStatus.unpaidCount > 0 || readOnlyPaymentStatus.paidCount > 0) && (
+            <div
+              className="pointer-events-none select-none flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1 text-[11px] border-t lg:border-t-0 lg:border-l border-[#2C2C2E]/80"
+              aria-label="สรุปสถานะการจ่ายบิล (อ่านอย่างเดียว)"
+            >
+              <span className="inline-flex items-center gap-1.5 text-amber-300/90">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                <span className="text-[#8E8E93]">ยังไม่จ่าย:</span>
+                <span className="font-medium text-amber-200">
+                  {readOnlyPaymentStatus.unpaidList.length > 0
+                    ? readOnlyPaymentStatus.unpaidList.join(', ')
+                    : 'ไม่มี'}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-300/90">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                <span className="text-[#8E8E93]">จ่ายแล้ว:</span>
+                <span className="font-medium text-emerald-200">
+                  {readOnlyPaymentStatus.paidList.length > 0
+                    ? readOnlyPaymentStatus.paidList.join(', ')
+                    : 'ยังไม่มี'}
+                </span>
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -550,6 +746,7 @@ export function BillsSection({
                 setPersonFilter('ทั้งหมด');
                 setProviderFilter('ทั้งหมด');
                 setStatusFilter('ทั้งหมด');
+                setCutoffFilter('ทั้งหมด');
               }}
               className="hidden md:inline-flex h-9 px-2.5 rounded-md items-center text-xs text-[#98989D] hover:text-[#F5F5F7] transition-colors cursor-pointer shrink-0"
             >
@@ -597,6 +794,7 @@ export function BillsSection({
                   setPersonFilter('ทั้งหมด');
                   setProviderFilter('ทั้งหมด');
                   setStatusFilter('ทั้งหมด');
+                  setCutoffFilter('ทั้งหมด');
                 }}
                 className="w-full h-10 rounded-md bg-[#171719] border border-[#2C2C2E] text-xs font-medium text-[#D1D1D6]"
               >
@@ -607,35 +805,81 @@ export function BillsSection({
         )}
       </div>
 
-      {/* Card Cycle Reference Bar — Collapsible on Mobile, Expanded on iPad/Desktop */}
-      <details className="md:hidden rounded-md bg-[#171719] border border-[#2C2C2E] px-3 py-2 text-[11px] text-[#98989D]">
-        <summary className="cursor-pointer font-medium text-[#D1D1D6] select-none">
-          ดูรอบตัดบัตรมาตรฐาน (KTC / Kasikorn / TTB)
-        </summary>
-        <div className="flex flex-wrap gap-1.5 mt-2">
-          {CREDIT_CARD_PRESETS.map((p) => (
-            <span
-              key={p.key}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-sm bg-[#222225] border border-[#3A3A3C] text-[#D1D1D6]"
+      {/* Interactive Billing Cycle Switcher + Clickable Card Presets */}
+      <div className="rounded-lg bg-[#171719] border border-[#2C2C2E] px-3 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-medium text-[#98989D] shrink-0">รอบบิล:</span>
+          <div className="inline-flex items-center gap-1 p-0.5 rounded-md bg-[#121212] border border-[#2C2C2E] overflow-x-auto max-w-full">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMonth('ทั้งหมด');
+                setCutoffFilter('ทั้งหมด');
+              }}
+              className={`min-h-[32px] px-2.5 py-1 rounded-sm text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                selectedMonth === 'ทั้งหมด'
+                  ? 'bg-[#1E3A8A] text-[#F5F5F7] border-blue-400/40'
+                  : 'border-transparent text-[#98989D] hover:text-[#F5F5F7]'
+              }`}
             >
-              <strong className="text-[#F5F5F7]">{p.label}</strong>
-              <span>{p.ruleSummary}</span>
-            </span>
-          ))}
+              ทั้งหมด
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMonth(thisMonth);
+                setCutoffFilter('in_cycle');
+              }}
+              className={`min-h-[32px] px-2.5 py-1 rounded-sm text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                selectedMonth === thisMonth && cutoffFilter !== 'post_cutoff'
+                  ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40'
+                  : 'border-transparent text-[#98989D] hover:text-[#F5F5F7]'
+              }`}
+            >
+              รอบบิลปัจจุบัน
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMonth(upcomingMonth);
+                setCutoffFilter('ทั้งหมด');
+              }}
+              className={`min-h-[32px] px-2.5 py-1 rounded-sm text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                selectedMonth === upcomingMonth ||
+                (selectedMonth === thisMonth && cutoffFilter === 'post_cutoff')
+                  ? 'bg-violet-500/15 text-violet-200 border-violet-400/40'
+                  : 'border-transparent text-[#98989D] hover:text-[#F5F5F7]'
+              }`}
+            >
+              รอบบิลถัดไป
+            </button>
+          </div>
         </div>
-      </details>
 
-      <div className="hidden md:flex flex-wrap items-center gap-2 px-3 py-2 rounded-md bg-[#171719] border border-[#2C2C2E] text-[11px] text-[#98989D]">
-        <span className="font-medium text-[#D1D1D6]">รอบบัตรมาตรฐาน:</span>
-        {CREDIT_CARD_PRESETS.map((p) => (
-          <span
-            key={p.key}
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-sm bg-[#222225] border border-[#3A3A3C] text-[#D1D1D6]"
-          >
-            <strong className="text-[#F5F5F7]">{p.label}</strong>
-            <span>{p.ruleSummary}</span>
-          </span>
-        ))}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar text-[11px]">
+          <span className="text-[#6E6E73] shrink-0 hidden sm:inline">รอบบัตร:</span>
+          {CREDIT_CARD_PRESETS.map((p) => {
+            const active = providerFilter === p.key;
+            return (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => setProviderFilter(active ? 'ทั้งหมด' : p.key)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-100'
+                    : 'bg-[#222225] border-[#3A3A3C] text-[#D1D1D6] hover:border-[#58585C] hover:text-[#F5F5F7]'
+                }`}
+                title={`กดเพื่อกรองเฉพาะ ${p.key}`}
+              >
+                <strong className={active ? 'text-emerald-200' : 'text-[#F5F5F7]'}>
+                  {p.label}
+                </strong>
+                <span className="text-[#98989D]">{p.ruleSummary}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Spreadsheet Table View */}
@@ -675,21 +919,29 @@ export function BillsSection({
                 personFilter === 'ทั้งหมด'
                   ? bill.splits
                   : bill.splits.filter((sp) => sp.person === personFilter);
+              const isPostCutoff = isBillAfterCutoff(bill, selectedMonth);
               const dueDays = bill.dueDate ? daysUntil(bill.dueDate) : null;
-              const isDueOverdue = bill.status === 'รอจ่าย' && dueDays !== null && dueDays < 0;
+              const isDueOverdue =
+                !isPostCutoff && bill.status === 'รอจ่าย' && dueDays !== null && dueDays < 0;
               const isDueSoon =
-                bill.status === 'รอจ่าย' && dueDays !== null && dueDays >= 0 && dueDays <= 5;
+                !isPostCutoff &&
+                bill.status === 'รอจ่าย' &&
+                dueDays !== null &&
+                dueDays >= 0 &&
+                dueDays <= 5;
               const isFullyCleared = bill.status === 'เคลียร์ยอดครบแล้ว';
 
               return (
                 <div
                   key={bill.id}
                   className={`rounded-lg bg-[#1C1C1E] border border-[#2C2C2E] overflow-hidden ${
-                    isDueOverdue
-                      ? 'border-l-2 border-l-rose-500'
-                      : isDueSoon
-                        ? 'border-l-2 border-l-amber-400/80'
-                        : ''
+                    isPostCutoff
+                      ? 'border-l-2 border-l-violet-400/75'
+                      : isDueOverdue
+                        ? 'border-l-2 border-l-rose-500'
+                        : isDueSoon
+                          ? 'border-l-2 border-l-amber-400/80'
+                          : ''
                   } ${isFullyCleared ? 'opacity-70' : ''}`}
                 >
                   <div className="p-3.5 space-y-2.5 border-b border-[#2C2C2E]">
@@ -698,11 +950,18 @@ export function BillsSection({
                         <p className="text-sm font-semibold text-[#F5F5F7] truncate">
                           {bill.title}
                         </p>
-                        <p className="text-[11px] text-[#98989D] mt-0.5">
-                          {[bill.provider, formatThaiMonth(bill.billingMonth)]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span className="text-[11px] text-[#98989D]">
+                            {[bill.provider, formatThaiMonth(bill.billingMonth)]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                          {isPostCutoff && (
+                            <span className="px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-violet-500/15 text-violet-200 border border-violet-400/30 shrink-0">
+                              หลังตัดรอบ · ยกไปรอบหน้า
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <span className="text-sm font-semibold text-[#F5F5F7] tabular-nums shrink-0">
                         {formatBaht(bill.totalAmount)}
@@ -717,18 +976,24 @@ export function BillsSection({
                             {formatShortDayMonth(bill.statementDate)} ·{' '}
                           </span>
                         )}
-                        {bill.dueDate && (
-                          <span
-                            className={
-                              isDueOverdue
-                                ? 'text-rose-300 font-medium'
-                                : isDueSoon
-                                  ? 'text-amber-300 font-medium'
-                                  : 'text-[#D1D1D6]'
-                            }
-                          >
-                            จ่ายไม่เกิน {formatThaiDate(bill.dueDate)}
+                        {isPostCutoff ? (
+                          <span className="text-violet-300 font-medium">
+                            ยกไปรอบ {formatThaiMonth(bill.billingMonth)}
                           </span>
+                        ) : (
+                          bill.dueDate && (
+                            <span
+                              className={
+                                isDueOverdue
+                                  ? 'text-rose-300 font-medium'
+                                  : isDueSoon
+                                    ? 'text-amber-300 font-medium'
+                                    : 'text-[#D1D1D6]'
+                              }
+                            >
+                              จ่ายไม่เกิน {formatThaiDate(bill.dueDate)}
+                            </span>
+                          )
                         )}
                       </div>
 
@@ -818,11 +1083,29 @@ export function BillsSection({
 
             </div>
 
-            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[#222225] border border-[#2C2C2E] text-xs font-medium">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-[#222225] border border-[#2C2C2E] text-xs font-medium">
               <span className="text-[#98989D]">รวมบิลที่แสดง ({filteredItems.length} รายการ)</span>
-              <span className="text-emerald-300 font-semibold tabular-nums">
-                {formatBaht(filteredTotal)}
-              </span>
+              <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                {filteredTotals.postCutoff > 0 && filteredTotals.inCycle > 0 ? (
+                  <>
+                    <span className="text-emerald-300 font-semibold">
+                      ในรอบ {formatBaht(filteredTotals.inCycle)}
+                    </span>
+                    <span className="text-[#6E6E73]">·</span>
+                    <span className="text-violet-300 font-semibold">
+                      หลังตัดรอบ {formatBaht(filteredTotals.postCutoff)}
+                    </span>
+                  </>
+                ) : (
+                  <span
+                    className={`font-semibold ${
+                      filteredTotals.postCutoff > 0 ? 'text-violet-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    {formatBaht(filteredTotals.all)}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -856,22 +1139,29 @@ export function BillsSection({
                     personFilter === 'ทั้งหมด'
                       ? bill.splits
                       : bill.splits.filter((sp) => sp.person === personFilter);
+                  const isPostCutoff = isBillAfterCutoff(bill, selectedMonth);
                   const dueDays = bill.dueDate ? daysUntil(bill.dueDate) : null;
                   const isDueOverdue =
-                    bill.status === 'รอจ่าย' && dueDays !== null && dueDays < 0;
+                    !isPostCutoff && bill.status === 'รอจ่าย' && dueDays !== null && dueDays < 0;
                   const isDueSoon =
-                    bill.status === 'รอจ่าย' && dueDays !== null && dueDays >= 0 && dueDays <= 5;
+                    !isPostCutoff &&
+                    bill.status === 'รอจ่าย' &&
+                    dueDays !== null &&
+                    dueDays >= 0 &&
+                    dueDays <= 5;
                   const isFullyCleared = bill.status === 'เคลียร์ยอดครบแล้ว';
 
                   return (
                     <tr
                       key={bill.id}
                       className={`odd:bg-[#1C1C1E] even:bg-[#171719] hover:bg-[#27272B]/90 transition-colors align-top ${
-                        isDueOverdue
-                          ? 'border-l-2 border-l-rose-500'
-                          : isDueSoon
-                            ? 'border-l-2 border-l-amber-400/80'
-                            : ''
+                        isPostCutoff
+                          ? 'border-l-2 border-l-violet-400/75 bg-violet-500/[0.03]'
+                          : isDueOverdue
+                            ? 'border-l-2 border-l-rose-500'
+                            : isDueSoon
+                              ? 'border-l-2 border-l-amber-400/80'
+                              : ''
                       } ${isFullyCleared ? 'opacity-65 hover:opacity-100' : ''}`}
                     >
                       <td className="py-3 px-3 text-center text-xs text-[#6E6E73] tabular-nums border-r border-[#2A2A2D]/60">
@@ -879,7 +1169,14 @@ export function BillsSection({
                       </td>
 
                       <td className="py-3 px-3.5 border-r border-[#2A2A2D]/60">
-                        <p className="font-medium text-[#F5F5F7]">{bill.title}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-medium text-[#F5F5F7]">{bill.title}</p>
+                          {isPostCutoff && (
+                            <span className="px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-violet-500/15 text-violet-200 border border-violet-400/30">
+                              หลังตัดรอบ
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-[#98989D] mt-0.5">
                           {[bill.provider, formatThaiMonth(bill.billingMonth)]
                             .filter(Boolean)
@@ -908,7 +1205,16 @@ export function BillsSection({
                       </td>
 
                       <td className="py-3 px-3.5 text-xs whitespace-nowrap border-r border-[#2A2A2D]/60">
-                        {bill.dueDate ? (
+                        {isPostCutoff ? (
+                          <div>
+                            <p className="text-violet-300 font-medium">ยกไปรอบหน้า</p>
+                            {bill.dueDate && (
+                              <p className="text-[10px] text-[#8E8E93] mt-0.5">
+                                {formatThaiDate(bill.dueDate)}
+                              </p>
+                            )}
+                          </div>
+                        ) : bill.dueDate ? (
                           <div>
                             <p
                               className={
@@ -1042,10 +1348,31 @@ export function BillsSection({
               <tfoot>
                 <tr className="bg-[#222225] border-t border-[#2C2C2E] text-xs font-medium">
                   <td colSpan={6} className="py-2.5 px-3.5 text-right text-[#98989D]">
-                    รวมบิลที่แสดง ({filteredItems.length} รายการ)
+                    {filteredTotals.postCutoff > 0 && filteredTotals.inCycle > 0 ? (
+                      <span>
+                        รวมที่แสดง ({filteredItems.length} รายการ) ·{' '}
+                        <strong className="text-emerald-300 tabular-nums">
+                          ในรอบ {formatBaht(filteredTotals.inCycle)}
+                        </strong>
+                        {' · '}
+                        <strong className="text-violet-300 tabular-nums">
+                          หลังตัดรอบ {formatBaht(filteredTotals.postCutoff)}
+                        </strong>
+                      </span>
+                    ) : (
+                      <span>รวมบิลที่แสดง ({filteredItems.length} รายการ)</span>
+                    )}
                   </td>
-                  <td className="py-2.5 px-3.5 text-right text-emerald-300 text-sm font-semibold tabular-nums whitespace-nowrap border-r border-[#2A2A2D]/60">
-                    {formatBaht(filteredTotal)}
+                  <td
+                    className={`py-2.5 px-3.5 text-right text-sm font-semibold tabular-nums whitespace-nowrap border-r border-[#2A2A2D]/60 ${
+                      filteredTotals.postCutoff > 0 && filteredTotals.inCycle === 0
+                        ? 'text-violet-300'
+                        : 'text-emerald-300'
+                    }`}
+                  >
+                    {formatBaht(
+                      filteredTotals.inCycle > 0 ? filteredTotals.inCycle : filteredTotals.all
+                    )}
                   </td>
                   <td />
                 </tr>
