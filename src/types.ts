@@ -106,6 +106,7 @@ export interface AuthStatus {
   needsMfaSetup: boolean;
   mfaPending: boolean;
   cloudinaryConfigured: boolean;
+  lineConfigured?: boolean;
 }
 
 export interface MfaSetupPayload {

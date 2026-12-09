@@ -90,6 +90,7 @@ export async function getAuthStatus(): Promise<AuthStatus> {
     needsMfaSetup: !demoHasMfa(),
     mfaPending: demoIsMfaPending(),
     cloudinaryConfigured: false,
+    lineConfigured: false,
   };
 }
 
@@ -303,6 +304,21 @@ export async function deleteBill(id: string): Promise<void> {
     return;
   }
   await fetchJson(`/api/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function triggerLineNotify(mode: 'test' | 'summary'): Promise<{
+  ok: boolean;
+  sent: boolean;
+  totalCount: number;
+  message?: string;
+}> {
+  if (currentMode === 'demo') {
+    throw new Error('ฟีเจอร์ส่งแจ้งเตือน LINE ใช้งานได้เมื่อเชื่อมต่อเซิร์ฟเวอร์ (Neon DB / Vercel)');
+  }
+  return await fetchJson('/api/notify', {
+    method: 'POST',
+    body: JSON.stringify({ mode }),
+  });
 }
 
 function fileToDataUrl(file: File): Promise<string> {

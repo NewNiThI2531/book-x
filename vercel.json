@@ -1,4 +1,10 @@
 {
+  "crons": [
+    {
+      "path": "/api/notify",
+      "schedule": "0 1 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/auth/(.*)",

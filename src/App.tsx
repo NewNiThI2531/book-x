@@ -24,6 +24,7 @@ import {
   logout,
   requestMfaSetup,
   setupPassword,
+  triggerLineNotify,
   updateBill,
   updateEquipment,
   updateSubscription,
@@ -176,6 +177,21 @@ export function App() {
     try {
       const res = await verifyMfaSetup(code);
       showToast('รีเซ็ต MFA TOTP เรียบร้อยแล้ว');
+      return res;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleUnauthorized('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+      }
+      throw err;
+    }
+  };
+
+  const handleTriggerLineNotify = async (mode: 'test' | 'summary') => {
+    try {
+      const res = await triggerLineNotify(mode);
+      if (res.sent) {
+        showToast('ส่งแจ้งเตือนเข้า LINE เรียบร้อยแล้ว');
+      }
       return res;
     } catch (err) {
       if (err instanceof UnauthorizedError) {
@@ -382,10 +398,12 @@ export function App() {
 
       <SecuritySettingsModal
         open={securityModalOpen}
+        lineConfigured={Boolean(authStatus.lineConfigured)}
         onClose={() => setSecurityModalOpen(false)}
         onChangePassword={handleChangePassword}
         onRequestMfaReset={handleRequestMfaReset}
         onVerifyMfaReset={handleVerifyMfaReset}
+        onTriggerLineNotify={handleTriggerLineNotify}
       />
 
       {toast && (

@@ -40,6 +40,7 @@ async function handleStatus(req: VercelRequest, res: VercelResponse) {
       needsMfaSetup: false,
       mfaPending: false,
       cloudinaryConfigured: false,
+      lineConfigured: false,
     });
   }
 
@@ -47,6 +48,9 @@ async function handleStatus(req: VercelRequest, res: VercelResponse) {
     process.env.CLOUDINARY_CLOUD_NAME &&
       process.env.CLOUDINARY_API_KEY &&
       process.env.CLOUDINARY_API_SECRET
+  );
+  const lineConfigured = Boolean(
+    process.env.LINE_CHANNEL_ACCESS_TOKEN?.trim() && process.env.LINE_TARGET_ID?.trim()
   );
 
   const record = await getOrSeedAuthRecord();
@@ -60,6 +64,7 @@ async function handleStatus(req: VercelRequest, res: VercelResponse) {
     needsMfaSetup: record ? !record.totpEnabled : true,
     mfaPending,
     cloudinaryConfigured,
+    lineConfigured,
   });
 }
 

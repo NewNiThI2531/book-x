@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import {
+  Bell,
   Check,
   Copy,
   Eye,
   EyeOff,
   KeyRound,
   RefreshCw,
+  Send,
   Shield,
   Smartphone,
 } from 'lucide-react';
@@ -14,20 +16,29 @@ import { Modal } from './Modal';
 
 interface SecuritySettingsModalProps {
   open: boolean;
+  lineConfigured?: boolean;
   onClose: () => void;
   onChangePassword: (oldPassword: string, newPassword: string) => Promise<void>;
   onRequestMfaReset: (currentPassword: string) => Promise<MfaSetupPayload>;
   onVerifyMfaReset: (code: string) => Promise<{ backupCodes: string[] }>;
+  onTriggerLineNotify?: (mode: 'test' | 'summary') => Promise<{
+    sent: boolean;
+    totalCount: number;
+    message?: string;
+  }>;
 }
 
 export function SecuritySettingsModal({
   open,
+  lineConfigured = false,
   onClose,
   onChangePassword,
   onRequestMfaReset,
   onVerifyMfaReset,
+  onTriggerLineNotify,
 }: SecuritySettingsModalProps) {
-  const [tab, setTab] = useState<'password' | 'mfa'>('password');
+  const [tab, setTab] = useState<'password' | 'mfa' | 'line'>('password');
+  const [lineStatusMsg, setLineStatusMsg] = useState('');
 
   // Password tab state
   const [oldPassword, setOldPassword] = useState('');
@@ -56,8 +67,32 @@ export function SecuritySettingsModal({
     setOtpCode('');
     setNewBackupCodes([]);
     setError('');
+    setLineStatusMsg('');
     setTab('password');
     onClose();
+  };
+
+  const handleSendLine = async (mode: 'test' | 'summary') => {
+    if (!onTriggerLineNotify) return;
+    setError('');
+    setLineStatusMsg('');
+    setSubmitting(true);
+    try {
+      const res = await onTriggerLineNotify(mode);
+      if (res.sent) {
+        setLineStatusMsg(
+          mode === 'test'
+            ? 'ส่งข้อความทดสอบเข้า LINE เรียบร้อยแล้ว!'
+            : `ส่งสรุป ${res.totalCount} รายการเข้า LINE เรียบร้อยแล้ว!`
+        );
+      } else {
+        setLineStatusMsg(res.message || 'วันนี้ไม่มีรายการใกล้ครบกำหนดที่ต้องแจ้งเตือน');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถส่งข้อความเข้า LINE ได้');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handlePasswordSubmit = async (e: FormEvent) => {
@@ -147,42 +182,60 @@ export function SecuritySettingsModal({
     <Modal
       open={open}
       onClose={resetAndClose}
-      title="ตั้งค่าความปลอดภัย"
-      subtitle="จัดการรหัสผ่านหลักและการยืนยันตัวตนสองชั้น (MFA TOTP)"
+      title="ตั้งค่าระบบ & ความปลอดภัย"
+      subtitle="จัดการรหัสผ่าน, MFA TOTP และแจ้งเตือน LINE Bot"
       maxWidthClass="max-w-md"
     >
       <div className="p-5 space-y-4">
         {/* Tabs */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-md bg-[#121212] border border-[#2C2C2E]">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#121212] border border-[#2C2C2E]">
           <button
             type="button"
             onClick={() => {
               setTab('password');
               setError('');
+              setLineStatusMsg('');
             }}
-            className={`h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`h-9 sm:h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
               tab === 'password'
                 ? 'bg-[#1E3A8A] text-[#F5F5F7] border border-blue-400/30'
                 : 'text-[#8E8E93] hover:text-[#F5F5F7]'
             }`}
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>เปลี่ยนรหัสผ่าน</span>
+            <span>รหัสผ่าน</span>
           </button>
           <button
             type="button"
             onClick={() => {
               setTab('mfa');
               setError('');
+              setLineStatusMsg('');
             }}
-            className={`h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+            className={`h-9 sm:h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
               tab === 'mfa'
                 ? 'bg-[#1E3A8A] text-[#F5F5F7] border border-blue-400/30'
                 : 'text-[#8E8E93] hover:text-[#F5F5F7]'
             }`}
           >
             <Smartphone className="w-3.5 h-3.5" />
-            <span>ตั้งค่า / รีเซ็ต MFA</span>
+            <span>MFA</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('line');
+              setError('');
+              setLineStatusMsg('');
+            }}
+            className={`h-9 sm:h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+              tab === 'line'
+                ? 'bg-[#1E3A8A] text-[#F5F5F7] border border-blue-400/30'
+                : 'text-[#8E8E93] hover:text-[#F5F5F7]'
+            }`}
+          >
+            <Bell className="w-3.5 h-3.5" />
+            <span>LINE</span>
           </button>
         </div>
 
@@ -422,6 +475,66 @@ export function SecuritySettingsModal({
                 </div>
               </form>
             )}
+          </div>
+        )}
+        {/* Tab 3: LINE Push Notifications */}
+        {tab === 'line' && (
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-md bg-[#121212] border border-[#2C2C2E] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#F5F5F7]">สถานะ LINE Bot</span>
+                <span
+                  className={`px-2 py-0.5 rounded-sm text-[11px] font-medium border ${
+                    lineConfigured
+                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                      : 'bg-amber-500/12 text-amber-300 border-amber-500/25'
+                  }`}
+                >
+                  {lineConfigured ? 'เชื่อมต่อพร้อมใช้งาน' : 'ยังไม่ได้ตั้งค่า'}
+                </span>
+              </div>
+              <p className="text-xs text-[#98989D] leading-relaxed">
+                ระบบจะตรวจสอบและส่งสรุปเข้า LINE อัตโนมัติทุกเช้า <strong className="text-[#F5F5F7]">08:00 น. (เวลาไทย)</strong> เฉพาะวันที่มีรายการต้องเตือน เพื่อประหยัดโควตาฟรี 200 ข้อความ/เดือน:
+              </p>
+              <ul className="text-[11px] text-[#98989D] space-y-1 list-disc list-inside">
+                <li>บิล / บัตรเครดิตที่รอจ่าย ครบกำหนดภายใน 5 วัน หรือเลยกำหนด</li>
+                <li>Subscription ที่ใกล้ตัดรอบภายใน 7 วัน</li>
+                <li>อุปกรณ์ส่งซ่อม หรือประกันใกล้หมดภายใน 30 วัน</li>
+              </ul>
+            </div>
+
+            {lineStatusMsg && (
+              <div className="px-3 py-2 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-300">
+                {lineStatusMsg}
+              </div>
+            )}
+
+            {error && (
+              <div className="px-3 py-2 rounded-md bg-rose-500/10 border border-rose-500/25 text-xs text-rose-400">
+                {error}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#2C2C2E]">
+              <button
+                type="button"
+                disabled={submitting || !lineConfigured}
+                onClick={() => void handleSendLine('test')}
+                className="h-10 sm:h-9 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] hover:border-[#48484A] disabled:opacity-45 text-xs font-medium text-[#F5F5F7] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{submitting ? 'กำลังส่ง...' : 'ส่งทดสอบเข้า LINE'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting || !lineConfigured}
+                onClick={() => void handleSendLine('summary')}
+                className="h-10 sm:h-9 px-3 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-45 text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>{submitting ? 'กำลังส่ง...' : 'ส่งสรุปวันนี้ทันที'}</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
