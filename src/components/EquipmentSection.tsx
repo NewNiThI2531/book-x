@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   Plus,
   Search,
+  SlidersHorizontal,
   Table2,
   X,
 } from 'lucide-react';
@@ -57,6 +58,7 @@ export function EquipmentSection({
   const [attentionOnly, setAttentionOnly] = useState(false);
   const [sortBy, setSortBy] = useState<EquipmentSort>('newest');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const [detailItem, setDetailItem] = useState<Equipment | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -81,12 +83,6 @@ export function EquipmentSection({
     return map;
   }, [items]);
 
-  const availableOwners = useMemo(() => {
-    const present = new Set(items.map((i) => i.ownerType));
-    if (ownerFilter !== 'ทั้งหมด') present.add(ownerFilter);
-    return EQUIPMENT_OWNER_TYPES.filter((o) => present.has(o));
-  }, [items, ownerFilter]);
-
   const availableCategories = useMemo(() => {
     const present = new Set(items.map((i) => i.category));
     if (categoryFilter !== 'ทั้งหมด') present.add(categoryFilter);
@@ -98,6 +94,12 @@ export function EquipmentSection({
     if (statusFilter !== 'ทั้งหมด') present.add(statusFilter);
     return EQUIPMENT_STATUSES.filter((s) => present.has(s));
   }, [items, statusFilter]);
+
+  const activeMobileFilterCount =
+    (categoryFilter !== 'ทั้งหมด' ? 1 : 0) +
+    (statusFilter !== 'ทั้งหมด' ? 1 : 0) +
+    (sortBy !== 'newest' ? 1 : 0) +
+    (attentionOnly ? 1 : 0);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -152,7 +154,8 @@ export function EquipmentSection({
     ownerFilter !== 'ทั้งหมด' ||
     categoryFilter !== 'ทั้งหมด' ||
     statusFilter !== 'ทั้งหมด' ||
-    attentionOnly;
+    attentionOnly ||
+    sortBy !== 'newest';
 
   const handleExportCsv = () => {
     const headers = [
@@ -233,12 +236,12 @@ export function EquipmentSection({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={handleExportCsv}
             disabled={filteredItems.length === 0}
-            className="h-8 px-3 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:bg-[#222225] hover:border-[#48484A] disabled:opacity-40 text-xs font-medium text-[#D1D1D6] hover:text-[#F5F5F7] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-10 sm:h-9 px-3 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:bg-[#222225] hover:border-[#48484A] disabled:opacity-40 text-xs font-medium text-[#D1D1D6] hover:text-[#F5F5F7] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>ส่งออก CSV</span>
@@ -249,7 +252,7 @@ export function EquipmentSection({
               setEditingItem(null);
               setFormOpen(true);
             }}
-            className="h-8 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-10 sm:h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>เพิ่มอุปกรณ์</span>
@@ -258,7 +261,7 @@ export function EquipmentSection({
       </div>
 
       {/* Owner Filter Tabs */}
-      <div className="flex items-center gap-1 overflow-x-auto pb-1.5 border-b border-[#2C2C2E]">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1.5 border-b border-[#2C2C2E]">
         {(['ทั้งหมด', ...EQUIPMENT_OWNER_TYPES] as const).map((tab) => {
           const active = ownerFilter === tab;
           return (
@@ -266,7 +269,7 @@ export function EquipmentSection({
               key={tab}
               type="button"
               onClick={() => setOwnerFilter(tab)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+              className={`min-h-[38px] px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
                 active
                   ? 'bg-sky-500/15 text-sky-200 border-sky-400/30'
                   : 'border-transparent text-[#98989D] hover:text-[#F5F5F7] hover:bg-[#1C1C1E]'
@@ -281,128 +284,202 @@ export function EquipmentSection({
         })}
       </div>
 
-      {/* Filter Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-3.5 h-3.5 text-[#6E6E73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาชื่อ, แบรนด์, Serial, ตำแหน่ง, แท็ก..."
-            className="w-full h-8 pl-8 pr-8 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98989D] hover:text-[#F5F5F7] cursor-pointer"
-              aria-label="ล้างคำค้นหา"
+      {/* Filter Bar — Mobile Search + Collapsible Filter Panel / iPad & Desktop Wrap-Safe */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#6E6E73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ค้นหาชื่อ, แบรนด์, Serial, ตำแหน่ง..."
+              className="w-full h-11 md:h-9 pl-9 md:pl-8 pr-9 md:pr-8 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#98989D] hover:text-[#F5F5F7] cursor-pointer"
+                aria-label="ล้างคำค้นหา"
+              >
+                <X className="w-4 h-4 md:w-3.5 md:h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Mobile Filter Panel Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((v) => !v)}
+            className={`md:hidden h-11 px-3.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+              mobileFiltersOpen || activeMobileFilterCount > 0
+                ? 'bg-sky-500/15 text-sky-200 border-sky-400/40'
+                : 'bg-[#1C1C1E] text-[#D1D1D6] border-[#2C2C2E]'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>กรอง</span>
+            {activeMobileFilterCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-sky-500/25 text-sky-200 tabular-nums">
+                {activeMobileFilterCount}
+              </span>
+            )}
+          </button>
+
+          {/* Desktop/iPad Inline Selects */}
+          <div className="hidden md:flex flex-wrap items-center gap-2">
+            <select
+              aria-label="หมวดอุปกรณ์"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as 'ทั้งหมด' | EquipmentCategory)}
+              className="h-9 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
             >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+              <option value="ทั้งหมด">หมวด: ทั้งหมด</option>
+              {availableCategories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="สถานะ"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ทั้งหมด' | EquipmentStatus)}
+              className="h-9 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
+            >
+              <option value="ทั้งหมด">สถานะ: ทั้งหมด</option>
+              {availableStatuses.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="เรียงลำดับ"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as EquipmentSort)}
+              className="h-9 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
+            >
+              <option value="newest">เรียง: อัปเดตล่าสุด</option>
+              <option value="price_desc">ราคา: สูง → ต่ำ</option>
+              <option value="price_asc">ราคา: ต่ำ → สูง</option>
+              <option value="warranty_asc">ประกันใกล้หมดก่อน</option>
+              <option value="name_asc">ชื่อ: ก → ฮ</option>
+            </select>
+
+            {/* Table / Grid View Toggle */}
+            <div className="flex items-center p-0.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E]">
+              <button
+                type="button"
+                onClick={() => setViewMode('list')}
+                className={`h-8 w-8 flex items-center justify-center rounded-sm transition-colors cursor-pointer ${
+                  viewMode === 'list'
+                    ? 'bg-[#222225] text-sky-300'
+                    : 'text-[#98989D] hover:text-[#F5F5F7]'
+                }`}
+                aria-label="มุมมองตาราง"
+                title="มุมมองตาราง"
+              >
+                <Table2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`h-8 w-8 flex items-center justify-center rounded-sm transition-colors cursor-pointer ${
+                  viewMode === 'grid'
+                    ? 'bg-[#222225] text-sky-300'
+                    : 'text-[#98989D] hover:text-[#F5F5F7]'
+                }`}
+                aria-label="มุมมองการ์ด"
+                title="มุมมองการ์ด"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setOwnerFilter('ทั้งหมด');
+                  setCategoryFilter('ทั้งหมด');
+                  setStatusFilter('ทั้งหมด');
+                  setAttentionOnly(false);
+                  setSortBy('newest');
+                }}
+                className="h-9 px-2.5 rounded-md text-xs text-[#98989D] hover:text-[#F5F5F7] transition-colors cursor-pointer"
+              >
+                ล้างตัวกรอง
+              </button>
+            )}
+          </div>
         </div>
 
-        <select
-          aria-label="ประเภท"
-          value={ownerFilter}
-          onChange={(e) => setOwnerFilter(e.target.value as 'ทั้งหมด' | EquipmentOwnerType)}
-          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
-        >
-          <option value="ทั้งหมด">ประเภท: ทั้งหมด</option>
-          {availableOwners.map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </select>
+        {/* Collapsible Mobile Filter Drawer Panel */}
+        {mobileFiltersOpen && (
+          <div className="md:hidden p-3 rounded-lg bg-[#1C1C1E] border border-[#2C2C2E] space-y-2.5 animate-fade-in">
+            <select
+              aria-label="หมวดอุปกรณ์"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as 'ทั้งหมด' | EquipmentCategory)}
+              className="w-full h-11 px-3 rounded-md bg-[#171719] border border-[#2C2C2E] text-[#F5F5F7]"
+            >
+              <option value="ทั้งหมด">หมวดอุปกรณ์: ทั้งหมด</option>
+              {availableCategories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
 
-        <select
-          aria-label="หมวดอุปกรณ์"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value as 'ทั้งหมด' | EquipmentCategory)}
-          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
-        >
-          <option value="ทั้งหมด">หมวด: ทั้งหมด</option>
-          {availableCategories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+            <select
+              aria-label="สถานะ"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ทั้งหมด' | EquipmentStatus)}
+              className="w-full h-11 px-3 rounded-md bg-[#171719] border border-[#2C2C2E] text-[#F5F5F7]"
+            >
+              <option value="ทั้งหมด">สถานะ: ทั้งหมด</option>
+              {availableStatuses.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
 
-        <select
-          aria-label="สถานะ"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'ทั้งหมด' | EquipmentStatus)}
-          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
-        >
-          <option value="ทั้งหมด">สถานะ: ทั้งหมด</option>
-          {availableStatuses.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
+            <select
+              aria-label="เรียงลำดับ"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as EquipmentSort)}
+              className="w-full h-11 px-3 rounded-md bg-[#171719] border border-[#2C2C2E] text-[#F5F5F7]"
+            >
+              <option value="newest">เรียง: อัปเดตล่าสุด</option>
+              <option value="price_desc">ราคา: สูง → ต่ำ</option>
+              <option value="price_asc">ราคา: ต่ำ → สูง</option>
+              <option value="warranty_asc">ประกันใกล้หมดก่อน</option>
+              <option value="name_asc">ชื่อ: ก → ฮ</option>
+            </select>
 
-        <select
-          aria-label="เรียงลำดับ"
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as EquipmentSort)}
-          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
-        >
-          <option value="newest">เรียง: อัปเดตล่าสุด</option>
-          <option value="price_desc">ราคา: สูง → ต่ำ</option>
-          <option value="price_asc">ราคา: ต่ำ → สูง</option>
-          <option value="warranty_asc">ประกันใกล้หมดก่อน</option>
-          <option value="name_asc">ชื่อ: ก → ฮ</option>
-        </select>
-
-        {/* Table / Grid View Toggle */}
-        <div className="flex items-center p-0.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E]">
-          <button
-            type="button"
-            onClick={() => setViewMode('list')}
-            className={`p-1 rounded-sm transition-colors cursor-pointer ${
-              viewMode === 'list'
-                ? 'bg-[#222225] text-sky-300'
-                : 'text-[#98989D] hover:text-[#F5F5F7]'
-            }`}
-            aria-label="มุมมองตาราง"
-            title="มุมมองตาราง"
-          >
-            <Table2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('grid')}
-            className={`p-1 rounded-sm transition-colors cursor-pointer ${
-              viewMode === 'grid'
-                ? 'bg-[#222225] text-sky-300'
-                : 'text-[#98989D] hover:text-[#F5F5F7]'
-            }`}
-            aria-label="มุมมองการ์ด"
-            title="มุมมองการ์ด"
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setOwnerFilter('ทั้งหมด');
-              setCategoryFilter('ทั้งหมด');
-              setStatusFilter('ทั้งหมด');
-              setAttentionOnly(false);
-            }}
-            className="h-8 px-2.5 rounded-md text-xs text-[#98989D] hover:text-[#F5F5F7] transition-colors cursor-pointer"
-          >
-            ล้างตัวกรอง
-          </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setOwnerFilter('ทั้งหมด');
+                  setCategoryFilter('ทั้งหมด');
+                  setStatusFilter('ทั้งหมด');
+                  setAttentionOnly(false);
+                  setSortBy('newest');
+                }}
+                className="w-full h-10 rounded-md bg-[#171719] border border-[#2C2C2E] text-xs font-medium text-[#D1D1D6]"
+              >
+                ล้างตัวกรองทั้งหมด
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -503,20 +580,24 @@ export function EquipmentSection({
           {/* iPad 10 & Desktop (md+) Spreadsheet Table */}
           <div className="hidden md:block rounded-lg border border-[#2C2C2E] border-t-2 border-t-sky-400/60 bg-[#1C1C1E] overflow-hidden shadow-sm shadow-black/20">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse min-w-[780px]">
+            <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-[#222225] border-b border-[#2C2C2E] text-[12px] font-medium text-[#D1D1D6]">
-                  <th className="py-2.5 px-3 w-11 text-center border-r border-[#2A2A2D]">#</th>
+                  <th className="hidden lg:table-cell py-2.5 px-3 w-11 text-center border-r border-[#2A2A2D]">
+                    #
+                  </th>
                   <th className="py-2.5 px-3.5 border-r border-[#2A2A2D]">อุปกรณ์</th>
-                  <th className="py-2.5 px-3.5 w-44 border-r border-[#2A2A2D]">หมวดอุปกรณ์</th>
-                  <th className="py-2.5 px-3.5 w-36 border-r border-[#2A2A2D]">การรับประกัน</th>
-                  <th className="py-2.5 px-3.5 w-28 text-center border-r border-[#2A2A2D]">
+                  <th className="hidden lg:table-cell py-2.5 px-3.5 w-44 border-r border-[#2A2A2D]">
+                    หมวดอุปกรณ์
+                  </th>
+                  <th className="py-2.5 px-3.5 w-32 border-r border-[#2A2A2D]">การรับประกัน</th>
+                  <th className="py-2.5 px-3 w-26 text-center border-r border-[#2A2A2D]">
                     ประเภท
                   </th>
-                  <th className="py-2.5 px-3.5 w-28 text-center border-r border-[#2A2A2D]">
+                  <th className="py-2.5 px-3 w-26 text-center border-r border-[#2A2A2D]">
                     สถานะ
                   </th>
-                  <th className="py-2.5 px-3.5 w-32 text-right">ราคา</th>
+                  <th className="py-2.5 px-3.5 w-28 text-right">ราคา</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#2A2A2D] text-[13px]">
@@ -533,7 +614,7 @@ export function EquipmentSection({
                         needsAttn ? 'border-l-2 border-l-amber-400/80' : ''
                       } ${isInactive ? 'opacity-65 hover:opacity-100' : ''}`}
                     >
-                      <td className="py-2.5 px-3 text-center text-xs text-[#6E6E73] tabular-nums border-r border-[#2A2A2D]/60">
+                      <td className="hidden lg:table-cell py-2.5 px-3 text-center text-xs text-[#6E6E73] tabular-nums border-r border-[#2A2A2D]/60">
                         {idx + 1}
                       </td>
 
@@ -552,14 +633,18 @@ export function EquipmentSection({
                           </div>
                           <div className="min-w-0">
                             <p className="font-medium text-[#F5F5F7] truncate">{item.name}</p>
-                            {item.brand && (
-                              <p className="text-[11px] text-[#98989D] truncate">{item.brand}</p>
-                            )}
+                            <p className="text-[11px] text-[#98989D] truncate">
+                              {item.brand || ''}
+                              <span className="lg:hidden">
+                                {item.brand ? ' · ' : ''}
+                                {item.category}
+                              </span>
+                            </p>
                           </div>
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-3.5 text-xs text-[#98989D] border-r border-[#2A2A2D]/60">
+                      <td className="hidden lg:table-cell py-2.5 px-3.5 text-xs text-[#98989D] border-r border-[#2A2A2D]/60">
                         {item.category}
                       </td>
 
@@ -604,7 +689,10 @@ export function EquipmentSection({
               </tbody>
               <tfoot>
                 <tr className="bg-[#222225] border-t border-[#2C2C2E] text-xs font-medium">
-                  <td colSpan={6} className="py-2.5 px-3.5 text-right text-[#98989D]">
+                  <td colSpan={4} className="lg:hidden py-2.5 px-3.5 text-right text-[#98989D]">
+                    รวมที่แสดง ({filteredItems.length} รายการ)
+                  </td>
+                  <td colSpan={6} className="hidden lg:table-cell py-2.5 px-3.5 text-right text-[#98989D]">
                     รวมที่แสดง ({filteredItems.length} รายการ)
                   </td>
                   <td className="py-2.5 px-3.5 text-right text-sky-300 text-sm font-semibold tabular-nums whitespace-nowrap">

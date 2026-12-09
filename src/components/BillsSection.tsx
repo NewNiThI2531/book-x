@@ -8,6 +8,7 @@ import {
   Plus,
   Receipt,
   Search,
+  SlidersHorizontal,
   Table2,
   X,
 } from 'lucide-react';
@@ -69,6 +70,7 @@ export function BillsSection({
   const [statusFilter, setStatusFilter] = useState<'ทั้งหมด' | BillStatus>('ทั้งหมด');
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'table' | 'tree'>('table');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Bill | null>(null);
@@ -177,8 +179,14 @@ export function BillsSection({
     providerFilter !== 'ทั้งหมด' ||
     statusFilter !== 'ทั้งหมด';
 
+  const activeMobileFilterCount =
+    (providerFilter !== 'ทั้งหมด' ? 1 : 0) + (statusFilter !== 'ทั้งหมด' ? 1 : 0);
+
+  const isBillBusy = (billId: string) =>
+    updatingStatusId === billId || Boolean(togglingKey?.startsWith(`${billId}:`));
+
   const handleStatusChange = async (bill: Bill, nextStatus: BillStatus) => {
-    if (bill.status === nextStatus) return;
+    if (bill.status === nextStatus || isBillBusy(bill.id)) return;
     setUpdatingStatusId(bill.id);
     try {
       await onUpdate(bill.id, {
@@ -193,12 +201,15 @@ export function BillsSection({
         splits: bill.splits,
         notes: bill.notes,
       });
+    } catch (err) {
+      console.error('Failed to update bill status:', err);
     } finally {
       setUpdatingStatusId(null);
     }
   };
 
   const handleToggleSplitSettled = async (bill: Bill, splitId: string) => {
+    if (isBillBusy(bill.id)) return;
     const key = `${bill.id}:${splitId}`;
     setTogglingKey(key);
     try {
@@ -217,6 +228,8 @@ export function BillsSection({
         splits: nextSplits,
         notes: bill.notes,
       });
+    } catch (err) {
+      console.error('Failed to toggle split settled state:', err);
     } finally {
       setTogglingKey(null);
     }
@@ -304,7 +317,7 @@ export function BillsSection({
             type="button"
             onClick={handleExportCsv}
             disabled={filteredItems.length === 0}
-            className="h-8 px-3 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:bg-[#222225] hover:border-[#48484A] disabled:opacity-40 text-xs font-medium text-[#D1D1D6] hover:text-[#F5F5F7] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="h-9 px-3 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:bg-[#222225] hover:border-[#48484A] disabled:opacity-40 text-xs font-medium text-[#D1D1D6] hover:text-[#F5F5F7] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>ส่งออก CSV</span>
@@ -312,7 +325,7 @@ export function BillsSection({
           <button
             type="button"
             onClick={() => openQuickAdd()}
-            className="h-8 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="hidden md:inline-flex h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>เพิ่มบิล</span>
@@ -380,7 +393,7 @@ export function BillsSection({
                   {person}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-2 mt-1.5">
+              <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2 mt-1.5">
                 <span className="text-sm font-semibold text-[#F5F5F7] tabular-nums">
                   {formatBaht(data.total)}
                 </span>
@@ -403,9 +416,9 @@ export function BillsSection({
         })}
       </div>
 
-      {/* Filter Tabs & Bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#1A1A1C] border border-[#2C2C2E]">
+      {/* Person Tabs + Filter Bar */}
+      <div className="space-y-2">
+        <div className="w-full md:w-auto flex items-center gap-1 p-1 rounded-md bg-[#1A1A1C] border border-[#2C2C2E] overflow-x-auto no-scrollbar">
           {(['ทั้งหมด', ...BILL_PERSONS] as const).map((tab) => {
             const active = personFilter === tab;
             return (
@@ -413,7 +426,7 @@ export function BillsSection({
                 key={tab}
                 type="button"
                 onClick={() => setPersonFilter(tab)}
-                className={`px-2.5 py-1 rounded-sm text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
+                className={`flex-1 md:flex-initial min-h-[36px] px-3 py-1.5 rounded-sm text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
                   active
                     ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30'
                     : 'border-transparent text-[#98989D] hover:text-[#F5F5F7]'
@@ -425,105 +438,194 @@ export function BillsSection({
           })}
         </div>
 
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-3.5 h-3.5 text-[#6E6E73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาชื่อบิล, ธนาคาร, รายละเอียดคนหาร..."
-            className="w-full h-8 pl-8 pr-8 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
-          />
-          {search && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 md:w-3.5 md:h-3.5 text-[#6E6E73] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ค้นหาชื่อบิล, ธนาคาร, คนหาร..."
+              className="w-full h-11 md:h-9 pl-9 md:pl-8 pr-9 md:pr-8 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#98989D] hover:text-[#F5F5F7] cursor-pointer"
+                aria-label="ล้างคำค้นหา"
+              >
+                <X className="w-4 h-4 md:w-3.5 md:h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Mobile Filter Panel Toggle */}
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((v) => !v)}
+            className={`md:hidden h-11 px-3 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+              mobileFiltersOpen || activeMobileFilterCount > 0
+                ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/40'
+                : 'bg-[#1C1C1E] text-[#D1D1D6] border-[#2C2C2E]'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>กรอง</span>
+            {activeMobileFilterCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-emerald-500/25 text-emerald-200 tabular-nums">
+                {activeMobileFilterCount}
+              </span>
+            )}
+          </button>
+
+          {/* Desktop/iPad Inline Selects */}
+          <div className="hidden md:flex flex-wrap items-center gap-2">
+            <select
+              aria-label="ธนาคาร / ผู้ให้บริการ"
+              value={providerFilter}
+              onChange={(e) => setProviderFilter(e.target.value)}
+              className="h-9 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
+            >
+              <option value="ทั้งหมด">ธนาคาร / ผู้ให้บริการ: ทั้งหมด</option>
+              {availableProviders.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="สถานะบิล"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ทั้งหมด' | BillStatus)}
+              className="h-9 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
+            >
+              <option value="ทั้งหมด">สถานะบิล: ทั้งหมด</option>
+              {availableStatuses.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Table / Tree View Toggle */}
+          <div className="flex items-center p-0.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] shrink-0">
             <button
               type="button"
-              onClick={() => setSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#98989D] hover:text-[#F5F5F7] cursor-pointer"
-              aria-label="ล้างคำค้นหา"
+              onClick={() => setViewMode('table')}
+              className={`h-10 md:h-8 px-2.5 inline-flex items-center gap-1 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
+                viewMode === 'table'
+                  ? 'bg-[#222225] text-emerald-300'
+                  : 'text-[#98989D] hover:text-[#F5F5F7]'
+              }`}
+              aria-label="มุมมองรายการ"
+              title="มุมมองตาราง / การ์ด"
             >
-              <X className="w-3.5 h-3.5" />
+              <Table2 className="w-4 h-4 md:w-3.5 md:h-3.5" />
+              <span className="hidden sm:inline">ตาราง</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('tree')}
+              className={`h-10 md:h-8 px-2.5 inline-flex items-center gap-1 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
+                viewMode === 'tree'
+                  ? 'bg-[#222225] text-emerald-300'
+                  : 'text-[#98989D] hover:text-[#F5F5F7]'
+              }`}
+              aria-label="มุมมองแผนภาพความสัมพันธ์"
+              title="มุมมองแผนภาพความสัมพันธ์ (Tree)"
+            >
+              <GitFork className="w-4 h-4 md:w-3.5 md:h-3.5" />
+              <span className="hidden sm:inline">Tree</span>
+            </button>
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setPersonFilter('ทั้งหมด');
+                setProviderFilter('ทั้งหมด');
+                setStatusFilter('ทั้งหมด');
+              }}
+              className="hidden md:inline-flex h-9 px-2.5 rounded-md items-center text-xs text-[#98989D] hover:text-[#F5F5F7] transition-colors cursor-pointer shrink-0"
+            >
+              ล้างตัวกรอง
             </button>
           )}
         </div>
 
-        <select
-          aria-label="ธนาคาร / ผู้ให้บริการ"
-          value={providerFilter}
-          onChange={(e) => setProviderFilter(e.target.value)}
-          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
-        >
-          <option value="ทั้งหมด">ธนาคาร / ผู้ให้บริการ: ทั้งหมด</option>
-          {availableProviders.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+        {/* Collapsible Mobile Filter Panel */}
+        {mobileFiltersOpen && (
+          <div className="md:hidden p-3 rounded-lg bg-[#1C1C1E] border border-[#2C2C2E] space-y-2.5 animate-fade-in">
+            <select
+              aria-label="ธนาคาร / ผู้ให้บริการ"
+              value={providerFilter}
+              onChange={(e) => setProviderFilter(e.target.value)}
+              className="w-full h-11 px-3 rounded-md bg-[#171719] border border-[#2C2C2E] text-[#F5F5F7]"
+            >
+              <option value="ทั้งหมด">ธนาคาร / ผู้ให้บริการ: ทั้งหมด</option>
+              {availableProviders.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
 
-        <select
-          aria-label="สถานะบิล"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'ทั้งหมด' | BillStatus)}
-          className="h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7]"
-        >
-          <option value="ทั้งหมด">สถานะบิล: ทั้งหมด</option>
-          {availableStatuses.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
+            <select
+              aria-label="สถานะบิล"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'ทั้งหมด' | BillStatus)}
+              className="w-full h-11 px-3 rounded-md bg-[#171719] border border-[#2C2C2E] text-[#F5F5F7]"
+            >
+              <option value="ทั้งหมด">สถานะบิล: ทั้งหมด</option>
+              {availableStatuses.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
 
-        {/* Table / Tree View Toggle */}
-        <div className="flex items-center p-0.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E]">
-          <button
-            type="button"
-            onClick={() => setViewMode('table')}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
-              viewMode === 'table'
-                ? 'bg-[#222225] text-emerald-300'
-                : 'text-[#98989D] hover:text-[#F5F5F7]'
-            }`}
-            aria-label="มุมมองตาราง"
-            title="มุมมองตาราง (List)"
-          >
-            <Table2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">ตาราง</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('tree')}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
-              viewMode === 'tree'
-                ? 'bg-[#222225] text-emerald-300'
-                : 'text-[#98989D] hover:text-[#F5F5F7]'
-            }`}
-            aria-label="มุมมองแผนภาพความสัมพันธ์"
-            title="มุมมองแผนภาพความสัมพันธ์ (Tree)"
-          >
-            <GitFork className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Tree</span>
-          </button>
-        </div>
-
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setPersonFilter('ทั้งหมด');
-              setProviderFilter('ทั้งหมด');
-              setStatusFilter('ทั้งหมด');
-            }}
-            className="h-8 px-2.5 rounded-md text-xs text-[#98989D] hover:text-[#F5F5F7] transition-colors cursor-pointer"
-          >
-            ล้างตัวกรอง
-          </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setPersonFilter('ทั้งหมด');
+                  setProviderFilter('ทั้งหมด');
+                  setStatusFilter('ทั้งหมด');
+                }}
+                className="w-full h-10 rounded-md bg-[#171719] border border-[#2C2C2E] text-xs font-medium text-[#D1D1D6]"
+              >
+                ล้างตัวกรองทั้งหมด
+              </button>
+            )}
+          </div>
         )}
       </div>
 
-      {/* Card Cycle Reference Bar */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md bg-[#171719] border border-[#2C2C2E] text-[11px] text-[#98989D]">
+      {/* Card Cycle Reference Bar — Collapsible on Mobile, Expanded on iPad/Desktop */}
+      <details className="md:hidden rounded-md bg-[#171719] border border-[#2C2C2E] px-3 py-2 text-[11px] text-[#98989D]">
+        <summary className="cursor-pointer font-medium text-[#D1D1D6] select-none">
+          ดูรอบตัดบัตรมาตรฐาน (KTC / Kasikorn / TTB)
+        </summary>
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {CREDIT_CARD_PRESETS.map((p) => (
+            <span
+              key={p.key}
+              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-sm bg-[#222225] border border-[#3A3A3C] text-[#D1D1D6]"
+            >
+              <strong className="text-[#F5F5F7]">{p.label}</strong>
+              <span>{p.ruleSummary}</span>
+            </span>
+          ))}
+        </div>
+      </details>
+
+      <div className="hidden md:flex flex-wrap items-center gap-2 px-3 py-2 rounded-md bg-[#171719] border border-[#2C2C2E] text-[11px] text-[#98989D]">
         <span className="font-medium text-[#D1D1D6]">รอบบัตรมาตรฐาน:</span>
         {CREDIT_CARD_PRESETS.map((p) => (
           <span
@@ -565,8 +667,9 @@ export function BillsSection({
         />
       ) : (
         <>
-          {/* iPhone (< md) Touch-Friendly Bill Cards — zero horizontal scroll */}
-          <div className="md:hidden space-y-3">
+          {/* iPhone (< md: 1-col) & iPad 10 Portrait (md..lg: 2-col) Touch Bill Cards — zero horizontal scroll */}
+          <div className="lg:hidden space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {filteredItems.map((bill) => {
               const visibleSplits =
                 personFilter === 'ทั้งหมด'
@@ -634,11 +737,11 @@ export function BillsSection({
                           <select
                             aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
                             value={bill.status}
-                            disabled={updatingStatusId === bill.id}
+                            disabled={isBillBusy(bill.id)}
                             onChange={(e) =>
                               handleStatusChange(bill, e.target.value as BillStatus)
                             }
-                            className={`appearance-none h-7 w-[124px] pl-2.5 pr-6 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none ${BILL_STATUS_STYLES[bill.status]}`}
+                            className={`appearance-none h-9 min-w-[152px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
                           >
                             {BILL_STATUSES.map((st) => (
                               <option
@@ -671,7 +774,7 @@ export function BillsSection({
                   {visibleSplits.length > 0 && (
                     <div className="px-3.5 py-2.5 bg-[#171719] space-y-2">
                       {visibleSplits.map((sp) => {
-                        const isBusy = togglingKey === `${bill.id}:${sp.id}`;
+                        const isBusy = isBillBusy(bill.id);
                         return (
                           <div
                             key={sp.id}
@@ -713,6 +816,8 @@ export function BillsSection({
               );
             })}
 
+            </div>
+
             <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[#222225] border border-[#2C2C2E] text-xs font-medium">
               <span className="text-[#98989D]">รวมบิลที่แสดง ({filteredItems.length} รายการ)</span>
               <span className="text-emerald-300 font-semibold tabular-nums">
@@ -721,8 +826,8 @@ export function BillsSection({
             </div>
           </div>
 
-          {/* iPad 10 & Desktop (md+) Spreadsheet Table */}
-          <div className="hidden md:block rounded-lg border border-[#2C2C2E] border-t-2 border-t-emerald-400/60 bg-[#1C1C1E] overflow-hidden shadow-sm shadow-black/20">
+          {/* iPad 10 Landscape & Desktop (lg+) Spreadsheet Table */}
+          <div className="hidden lg:block rounded-lg border border-[#2C2C2E] border-t-2 border-t-emerald-400/60 bg-[#1C1C1E] overflow-hidden shadow-sm shadow-black/20">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse min-w-[1040px]">
               <thead>
@@ -892,11 +997,11 @@ export function BillsSection({
                           <select
                             aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
                             value={bill.status}
-                            disabled={updatingStatusId === bill.id}
+                            disabled={isBillBusy(bill.id)}
                             onChange={(e) =>
                               handleStatusChange(bill, e.target.value as BillStatus)
                             }
-                            className={`appearance-none h-7 w-[124px] pl-2.5 pr-6 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
+                            className={`appearance-none h-8 lg:h-7 min-w-[144px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
                           >
                             {BILL_STATUSES.map((st) => (
                               <option

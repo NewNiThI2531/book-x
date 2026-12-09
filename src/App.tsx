@@ -351,7 +351,7 @@ export function App() {
         onSignOut={() => void handleSignOut('manual')}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-8">
         {activeSection === 'equipment' ? (
           <EquipmentSection
             items={equipment}

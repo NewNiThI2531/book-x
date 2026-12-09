@@ -308,7 +308,7 @@ export function BillsTreeView({
                             onChange={(e) =>
                               onStatusChange(bill, e.target.value as BillStatus)
                             }
-                            className={`appearance-none h-7 w-[124px] pl-2.5 pr-6 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
+                            className={`appearance-none h-9 sm:h-7 min-w-[152px] sm:min-w-[144px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
                           >
                             {BILL_STATUSES.map((st) => (
                               <option

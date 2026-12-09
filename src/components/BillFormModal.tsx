@@ -333,9 +333,12 @@ export function BillFormModal({
   const handleDelete = async () => {
     if (!editingItem || !onDelete) return;
     setDeleting(true);
+    setError('');
     try {
       await onDelete(editingItem.id);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถลบบิลได้');
     } finally {
       setDeleting(false);
     }
@@ -353,7 +356,7 @@ export function BillFormModal({
       }
       maxWidthClass="max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="p-5 space-y-4">
+      <form onSubmit={handleSubmit} className="p-3.5 sm:p-5 space-y-4">
         {/* Shared Billing Month + Quick Append Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-[#171719] border border-[#2C2C2E]">
           <div className="flex items-center gap-2">
@@ -391,7 +394,7 @@ export function BillFormModal({
             return (
               <div
                 key={draft.id}
-                className="p-4 rounded-lg bg-[#171719] border border-[#2C2C2E] space-y-3"
+                className="p-3 sm:p-4 rounded-lg bg-[#171719] border border-[#2C2C2E] space-y-3"
               >
                 {/* Card Header (shown when multiple items) */}
                 {drafts.length > 1 && (
@@ -424,7 +427,7 @@ export function BillFormModal({
                         key={qp.key}
                         type="button"
                         onClick={() => handleSelectProvider(draft, qp.key)}
-                        className={`h-7 px-2.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
+                        className={`h-9 sm:h-7 px-3 sm:px-2.5 rounded-md text-xs font-medium border transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#1E3A8A] text-[#F5F5F7] border-blue-400/50'
                             : 'bg-[#1C1C1E] text-[#D1D1D6] border-[#2C2C2E] hover:border-[#48484A]'
@@ -441,7 +444,7 @@ export function BillFormModal({
                       QUICK_PROVIDERS.some((q) => q.key === draft.provider) ? '' : draft.provider
                     }
                     onChange={(e) => handleSelectProvider(draft, e.target.value)}
-                    className="h-7 px-2 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#98989D]"
+                    className="h-9 sm:h-7 px-2.5 sm:px-2 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] focus:border-blue-400/60 focus:outline-none text-xs text-[#98989D]"
                   >
                     <option value="">อื่นๆ...</option>
                     {BILL_PROVIDERS.filter(
@@ -475,7 +478,7 @@ export function BillFormModal({
                     className="flex-1 min-w-[180px] h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
                   />
                   {(draft.cycleStartDate || draft.dueDate) && (
-                    <span className="text-[11px] text-[#98989D] whitespace-nowrap">
+                    <span className="text-[11px] text-[#98989D] sm:whitespace-nowrap">
                       {draft.cycleStartDate && draft.statementDate
                         ? `${formatShortDayMonth(draft.cycleStartDate)}–${formatShortDayMonth(draft.statementDate)}`
                         : ''}
@@ -501,9 +504,9 @@ export function BillFormModal({
                           key={person}
                           type="button"
                           onClick={() => addSplit(draft.id, person)}
-                          className="h-6 px-2 rounded-sm bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] text-[10px] text-[#D1D1D6] inline-flex items-center gap-0.5 cursor-pointer"
+                          className="h-8 sm:h-6 px-2.5 sm:px-2 rounded-sm bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] text-xs sm:text-[10px] text-[#D1D1D6] inline-flex items-center gap-0.5 cursor-pointer"
                         >
-                          <Plus className="w-2.5 h-2.5" />
+                          <Plus className="w-3 h-3 sm:w-2.5 sm:h-2.5" />
                           <span>{person}</span>
                         </button>
                       ))}
@@ -511,7 +514,10 @@ export function BillFormModal({
                   </div>
 
                   {draft.splits.map((sp, spIdx) => (
-                    <div key={sp.id} className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                    <div
+                      key={sp.id}
+                      className="grid grid-cols-[92px_1fr_auto] sm:flex sm:items-center gap-1.5"
+                    >
                       <select
                         aria-label="เจ้าของยอด"
                         value={sp.person}
@@ -520,7 +526,7 @@ export function BillFormModal({
                             person: e.target.value as BillPerson,
                           })
                         }
-                        className="h-8 w-20 px-1.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] shrink-0"
+                        className="h-10 sm:h-8 w-full sm:w-20 px-2 sm:px-1.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] shrink-0"
                       >
                         {BILL_PERSONS.map((p) => (
                           <option key={p} value={p}>
@@ -529,8 +535,12 @@ export function BillFormModal({
                         ))}
                       </select>
 
-                      <div className="relative w-28 shrink-0">
-                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-[#98989D]">
+                      <div
+                        className={`relative w-full sm:w-28 shrink-0 ${
+                          draft.splits.length === 1 ? 'col-span-2 sm:col-span-1' : ''
+                        }`}
+                      >
+                        <span className="absolute left-2.5 sm:left-2 top-1/2 -translate-y-1/2 text-xs text-[#98989D]">
                           ฿
                         </span>
                         <input
@@ -544,22 +554,33 @@ export function BillFormModal({
                             updateSplit(draft.id, sp.id, { amountStr: e.target.value })
                           }
                           placeholder="ยอดเงิน"
-                          className="w-full h-8 pl-5 pr-2 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73] tabular-nums"
+                          className="w-full h-10 sm:h-8 pl-6 sm:pl-5 pr-2 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73] tabular-nums"
                         />
                       </div>
+
+                      {draft.splits.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeSplit(draft.id, sp.id)}
+                          className="sm:order-last h-10 w-10 sm:h-8 sm:w-8 flex items-center justify-center rounded-md bg-[#1C1C1E] sm:bg-transparent border border-[#2C2C2E] sm:border-0 text-[#98989D] hover:text-rose-400 cursor-pointer shrink-0"
+                          aria-label="ลบคนหาร"
+                        >
+                          <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                        </button>
+                      )}
 
                       <input
                         type="text"
                         value={sp.note}
                         onChange={(e) => updateSplit(draft.id, sp.id, { note: e.target.value })}
                         placeholder="รายละเอียด (ไม่บังคับ)"
-                        className="flex-1 min-w-[110px] h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
+                        className="col-span-2 sm:col-span-1 sm:flex-1 min-w-0 h-10 sm:h-8 px-2.5 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-xs text-[#F5F5F7] placeholder:text-[#6E6E73]"
                       />
 
                       <button
                         type="button"
                         onClick={() => updateSplit(draft.id, sp.id, { settled: !sp.settled })}
-                        className={`h-8 w-[84px] justify-center rounded-md text-[10px] font-medium border shrink-0 inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+                        className={`h-10 sm:h-8 w-[88px] sm:w-[84px] justify-center rounded-md text-[11px] sm:text-[10px] font-medium border shrink-0 inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
                           sp.settled
                             ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                             : 'bg-[#1C1C1E] text-amber-300 border-amber-500/30'
@@ -568,17 +589,6 @@ export function BillFormModal({
                         {sp.settled && <Check className="w-2.5 h-2.5" />}
                         <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
                       </button>
-
-                      {draft.splits.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeSplit(draft.id, sp.id)}
-                          className="p-1 rounded-md text-[#98989D] hover:text-rose-400 cursor-pointer shrink-0"
-                          aria-label="ลบคนหาร"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
                     </div>
                   ))}
                 </div>
@@ -726,8 +736,8 @@ export function BillFormModal({
           </div>
         )}
 
-        {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#2C2C2E]">
+        {/* Sticky Mobile-Friendly Footer */}
+        <div className="sticky bottom-0 z-10 -mx-3.5 sm:-mx-5 -mb-3.5 sm:-mb-5 px-3.5 sm:px-5 py-3 bg-[#1C1C1E]/95 backdrop-blur-md flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 border-t border-[#2C2C2E]">
           <div>
             {editingItem && onDelete ? (
               confirmingDelete ? (
@@ -769,18 +779,18 @@ export function BillFormModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={onClose}
-              className="h-9 px-3.5 rounded-md bg-[#171719] border border-[#2C2C2E] hover:border-[#48484A] text-xs font-medium text-[#98989D] hover:text-[#F5F5F7] cursor-pointer"
+              className="flex-1 sm:flex-initial h-11 sm:h-9 px-3.5 rounded-md bg-[#171719] border border-[#2C2C2E] hover:border-[#48484A] text-xs font-medium text-[#98989D] hover:text-[#F5F5F7] cursor-pointer"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="h-9 px-5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 disabled:opacity-60 text-xs font-medium cursor-pointer"
+              className="flex-1 sm:flex-initial h-11 sm:h-9 px-5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 disabled:opacity-60 text-xs font-medium cursor-pointer"
             >
               {submitting
                 ? 'กำลังบันทึก...'
