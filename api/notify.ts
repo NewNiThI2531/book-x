@@ -2,14 +2,34 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ensureSchema, getSql, isDatabaseConfigured } from './_lib/db.js';
 import { requireAuth } from './_lib/auth.js';
 
-interface AlertLine {
-  title: string;
-  detail: string;
-  urgent?: boolean;
+type AlertKind = 'credit_card' | 'shopee' | 'subscription';
+
+interface NotifyItem {
+  kind: AlertKind;
+  name: string;
+  subtitle: string;
+  amount: number;
+  dueDateIso: string;
+  meta: Array<{ label: string; value: string; highlight?: boolean }>;
+  multiSub: string;
 }
 
+const THAI_MONTHS_SHORT = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+];
+
 function getBangkokToday(): Date {
-  // Current date in Asia/Bangkok (UTC+7)
   const now = new Date();
   const bangkokMs = now.getTime() + 7 * 60 * 60 * 1000;
   const bkk = new Date(bangkokMs);
@@ -30,97 +50,71 @@ function formatBaht(amount: number): string {
   return `฿${safe.toLocaleString('th-TH', { maximumFractionDigits: 2 })}`;
 }
 
-function formatDayLabel(days: number): string {
-  if (days < 0) return `เลยกำหนด ${Math.abs(days)} วัน`;
-  if (days === 0) return 'วันนี้';
-  return `อีก ${days} วัน`;
+function formatThaiFullDate(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+  if (!m) return isoDate;
+  const yearBe = Number(m[1]) + 543;
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  return `${day} ${THAI_MONTHS_SHORT[monthIdx] ?? m[2]} ${yearBe}`;
 }
 
-function buildFlexMessage(params: {
-  billAlerts: AlertLine[];
-  subAlerts: AlertLine[];
-  equipmentAlerts: AlertLine[];
-  isTest: boolean;
-  appUrl: string;
-}) {
-  const { billAlerts, subAlerts, equipmentAlerts, isTest, appUrl } = params;
-  const totalCount = billAlerts.length + subAlerts.length + equipmentAlerts.length;
+function formatThaiShortDayMonth(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate.trim());
+  if (!m) return isoDate;
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  return `${day} ${THAI_MONTHS_SHORT[monthIdx] ?? m[2]}`;
+}
 
-  const bodyContents: Record<string, unknown>[] = [];
-
-  const pushSection = (heading: string, color: string, items: AlertLine[]) => {
-    if (items.length === 0) return;
-    if (bodyContents.length > 0) {
-      bodyContents.push({ type: 'separator', margin: 'md', color: '#2C2C2E' });
-    }
-    bodyContents.push({
-      type: 'text',
-      text: heading,
-      weight: 'bold',
-      size: 'xs',
-      color,
-      margin: bodyContents.length === 0 ? 'none' : 'md',
-    });
-    for (const item of items.slice(0, 6)) {
-      bodyContents.push({
-        type: 'box',
-        layout: 'baseline',
-        spacing: 'sm',
-        margin: 'sm',
-        contents: [
-          {
-            type: 'text',
-            text: item.title,
-            size: 'xs',
-            color: '#F5F5F7',
-            flex: 3,
-            wrap: true,
-          },
-          {
-            type: 'text',
-            text: item.detail,
-            size: 'xs',
-            color: item.urgent ? '#FBBF24' : '#98989D',
-            align: 'end',
-            flex: 2,
-            wrap: true,
-          },
-        ],
-      });
-    }
-    if (items.length > 6) {
-      bodyContents.push({
-        type: 'text',
-        text: `และอีก ${items.length - 6} รายการ...`,
-        size: 'xxs',
-        color: '#8E8E93',
-        margin: 'xs',
-      });
-    }
-  };
-
-  pushSection('บิล / บัตรเครดิตใกล้ครบกำหนด', '#34D399', billAlerts);
-  pushSection('Subscription ใกล้ตัดรอบ (7 วัน)', '#A78BFA', subAlerts);
-  pushSection('อุปกรณ์ต้องติดตาม / ประกันใกล้หมด', '#38BDF8', equipmentAlerts);
-
-  if (totalCount === 0) {
-    bodyContents.push({
-      type: 'text',
-      text: 'ทดสอบการแจ้งเตือนสำเร็จ! วันนี้ยังไม่มีรายการใกล้ครบกำหนดหรือต้องติดตามเพิ่มเติม',
-      size: 'xs',
-      color: '#D1D1D6',
-      wrap: true,
-    });
+function classifyBillKind(provider: string, title: string): 'shopee' | 'credit_card' | null {
+  const combined = `${provider} ${title}`.toLowerCase();
+  if (
+    combined.includes('shopee') ||
+    combined.includes('spaylater') ||
+    combined.includes('seasycash')
+  ) {
+    return 'shopee';
   }
+  if (
+    combined.includes('utilities') ||
+    combined.includes('ค่าน้ำ') ||
+    combined.includes('ค่าไฟ') ||
+    combined.includes('ค่าเน็ต') ||
+    combined.includes('ค่าโทรศัพท์')
+  ) {
+    return null;
+  }
+  if (
+    combined.includes('ktc') ||
+    combined.includes('krungthai') ||
+    combined.includes('kasikorn') ||
+    combined.includes('kbank') ||
+    combined.includes('ttb') ||
+    combined.includes('tmb') ||
+    combined.includes('scb') ||
+    combined.includes('siam commercial') ||
+    combined.includes('bangkok bank') ||
+    combined.includes('krungsri') ||
+    combined.includes('ayudhya') ||
+    combined.includes('uob') ||
+    combined.includes('citi') ||
+    combined.includes('aeon') ||
+    combined.includes('first choice') ||
+    combined.includes('credit') ||
+    combined.includes('card') ||
+    combined.includes('bank') ||
+    combined.includes('บัตร')
+  ) {
+    return 'credit_card';
+  }
+  return null;
+}
 
-  const altText =
-    totalCount > 0
-      ? `BookX แจ้งเตือน: มี ${totalCount} รายการใกล้ครบกำหนด`
-      : 'BookX: ทดสอบการแจ้งเตือน LINE สำเร็จ';
-
+function buildTestEmptyFlex(appUrl: string) {
   return {
     type: 'flex',
-    altText,
+    altText: 'BookX: ทดสอบการแจ้งเตือน LINE สำเร็จ',
     contents: {
       type: 'bubble',
       size: 'mega',
@@ -136,19 +130,17 @@ function buildFlexMessage(params: {
         contents: [
           {
             type: 'text',
-            text: isTest ? 'BookX · ทดสอบแจ้งเตือน' : 'BookX · สรุปแจ้งเตือนประจำวัน',
+            text: 'BOOKX · ทดสอบการแจ้งเตือน',
             weight: 'bold',
-            size: 'md',
-            color: '#F5F5F7',
+            size: 'xs',
+            color: '#38BDF8',
           },
           {
             type: 'text',
-            text:
-              totalCount > 0
-                ? `พบ ${totalCount} รายการที่ควรตรวจสอบวันนี้`
-                : 'ระบบเชื่อมต่อ LINE Notify Bot ปกติ',
-            size: 'xs',
-            color: '#98989D',
+            text: 'เชื่อมต่อ LINE Bot ปกติ',
+            weight: 'bold',
+            size: 'md',
+            color: '#F5F5F7',
             margin: 'xs',
           },
         ],
@@ -157,7 +149,23 @@ function buildFlexMessage(params: {
         type: 'box',
         layout: 'vertical',
         paddingAll: '16px',
-        contents: bodyContents,
+        contents: [
+          {
+            type: 'text',
+            text: 'พรุ่งนี้ยังไม่มีรายการ Subscription หรือบิลบัตรเครดิต / Shopee ที่ครบกำหนด',
+            size: 'xs',
+            color: '#D1D1D6',
+            wrap: true,
+          },
+          {
+            type: 'text',
+            text: 'ระบบจะส่งแจ้งเตือนอัตโนมัติเฉพาะล่วงหน้า 1 วันตอน 08:00 น. เท่านั้น',
+            size: 'xxs',
+            color: '#8E8E93',
+            wrap: true,
+            margin: 'sm',
+          },
+        ],
       },
       footer: {
         type: 'box',
@@ -181,77 +189,469 @@ function buildFlexMessage(params: {
   };
 }
 
-async function collectAlerts(): Promise<{
-  billAlerts: AlertLine[];
-  subAlerts: AlertLine[];
-  equipmentAlerts: AlertLine[];
-}> {
+function buildSingleItemFlex(item: NotifyItem, appUrl: string) {
+  const accent =
+    item.kind === 'subscription'
+      ? '#A78BFA'
+      : item.kind === 'shopee'
+        ? '#FB923C'
+        : '#34D399';
+
+  const badgeText =
+    item.kind === 'subscription'
+      ? 'SUBSCRIPTION · ตัดรอบพรุ่งนี้'
+      : item.kind === 'shopee'
+        ? 'SHOPEE · จ่ายพรุ่งนี้'
+        : 'บัตรเครดิต · จ่ายพรุ่งนี้';
+
+  const ctaLabel =
+    item.kind === 'subscription' ? 'เปิดหน้า Subscription' : 'เปิดหน้าบิลเพื่อกดจ่ายแล้ว';
+
+  const metaContents = item.meta.map((m, idx) => ({
+    type: 'box',
+    layout: 'baseline',
+    spacing: 'sm',
+    margin: idx === 0 ? 'lg' : 'sm',
+    contents: [
+      {
+        type: 'text',
+        text: m.label,
+        size: 'xs',
+        color: '#8E8E93',
+        flex: 2,
+      },
+      {
+        type: 'text',
+        text: m.value,
+        size: 'xs',
+        weight: 'bold',
+        color: m.highlight ? '#FBBF24' : '#F5F5F7',
+        align: 'end',
+        flex: 3,
+        wrap: true,
+      },
+    ],
+  }));
+
+  return {
+    type: 'flex',
+    altText: `BookX เตือนพรุ่งนี้: ${item.name} ${formatBaht(item.amount)}`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      styles: {
+        header: { backgroundColor: '#16171C' },
+        body: { backgroundColor: '#1C1C1E' },
+        footer: { backgroundColor: '#16171C' },
+      },
+      header: {
+        type: 'box',
+        layout: 'horizontal',
+        paddingAll: '14px',
+        alignItems: 'center',
+        contents: [
+          {
+            type: 'text',
+            text: badgeText,
+            weight: 'bold',
+            size: 'xs',
+            color: accent,
+            flex: 1,
+            wrap: true,
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            backgroundColor: '#332B14',
+            cornerRadius: 'sm',
+            paddingStart: '8px',
+            paddingEnd: '8px',
+            paddingTop: '3px',
+            paddingBottom: '3px',
+            flex: 0,
+            contents: [
+              {
+                type: 'text',
+                text: 'พรุ่งนี้',
+                size: 'xxs',
+                weight: 'bold',
+                color: '#FBBF24',
+              },
+            ],
+          },
+        ],
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'text',
+            text: item.subtitle,
+            size: 'xs',
+            color: '#98989D',
+            wrap: true,
+          },
+          {
+            type: 'text',
+            text: item.name,
+            weight: 'bold',
+            size: 'lg',
+            color: '#F5F5F7',
+            margin: 'xs',
+            wrap: true,
+          },
+          {
+            type: 'box',
+            layout: 'horizontal',
+            alignItems: 'center',
+            backgroundColor: '#121212',
+            borderColor: '#2C2C2E',
+            borderWidth: '1px',
+            cornerRadius: 'lg',
+            paddingAll: '14px',
+            margin: 'md',
+            contents: [
+              {
+                type: 'text',
+                text: 'ยอดที่ต้องจ่าย',
+                size: 'xs',
+                color: '#8E8E93',
+                flex: 1,
+              },
+              {
+                type: 'text',
+                text: formatBaht(item.amount),
+                size: 'xxl',
+                weight: 'bold',
+                color: '#F5F5F7',
+                align: 'end',
+                flex: 0,
+              },
+            ],
+          },
+          ...metaContents,
+        ],
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '12px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#1E3A8A',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: ctaLabel,
+              uri: appUrl,
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+function buildMultiItemsFlex(items: NotifyItem[], appUrl: string) {
+  const totalAmount = items.reduce((sum, it) => sum + it.amount, 0);
+  const shortDate = items[0]?.dueDateIso ? formatThaiShortDayMonth(items[0].dueDateIso) : 'พรุ่งนี้';
+
+  const bodyContents: Record<string, unknown>[] = [];
+  items.slice(0, 8).forEach((item, idx) => {
+    if (idx > 0) {
+      bodyContents.push({ type: 'separator', margin: 'md', color: '#2C2C2E' });
+    }
+    const dotColor =
+      item.kind === 'subscription'
+        ? '#A78BFA'
+        : item.kind === 'shopee'
+          ? '#FB923C'
+          : '#34D399';
+
+    bodyContents.push({
+      type: 'box',
+      layout: 'horizontal',
+      spacing: 'sm',
+      margin: idx === 0 ? 'none' : 'md',
+      alignItems: 'center',
+      contents: [
+        {
+          type: 'box',
+          layout: 'vertical',
+          flex: 1,
+          contents: [
+            {
+              type: 'box',
+              layout: 'horizontal',
+              spacing: 'xs',
+              alignItems: 'center',
+              contents: [
+                {
+                  type: 'text',
+                  text: '●',
+                  size: 'xxs',
+                  color: dotColor,
+                  flex: 0,
+                },
+                {
+                  type: 'text',
+                  text: item.name,
+                  size: 'xs',
+                  weight: 'bold',
+                  color: '#F5F5F7',
+                  flex: 1,
+                  wrap: true,
+                },
+              ],
+            },
+            {
+              type: 'text',
+              text: item.multiSub,
+              size: 'xxs',
+              color: '#8E8E93',
+              margin: 'xs',
+              wrap: true,
+            },
+          ],
+        },
+        {
+          type: 'text',
+          text: formatBaht(item.amount),
+          size: 'xs',
+          weight: 'bold',
+          color: '#F5F5F7',
+          align: 'end',
+          flex: 0,
+        },
+      ],
+    });
+  });
+
+  if (items.length > 8) {
+    bodyContents.push({
+      type: 'text',
+      text: `และอีก ${items.length - 8} รายการ...`,
+      size: 'xxs',
+      color: '#8E8E93',
+      margin: 'sm',
+    });
+  }
+
+  bodyContents.push({ type: 'separator', margin: 'lg', color: '#2C2C2E' });
+  bodyContents.push({
+    type: 'box',
+    layout: 'baseline',
+    margin: 'md',
+    contents: [
+      {
+        type: 'text',
+        text: 'รวมยอดทั้งหมดพรุ่งนี้',
+        size: 'xs',
+        color: '#98989D',
+        flex: 1,
+      },
+      {
+        type: 'text',
+        text: formatBaht(totalAmount),
+        size: 'md',
+        weight: 'bold',
+        color: '#F5F5F7',
+        align: 'end',
+        flex: 0,
+      },
+    ],
+  });
+
+  return {
+    type: 'flex',
+    altText: `BookX เตือนพรุ่งนี้: ${items.length} รายการ รวม ${formatBaht(totalAmount)}`,
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      styles: {
+        header: { backgroundColor: '#16171C' },
+        body: { backgroundColor: '#1C1C1E' },
+        footer: { backgroundColor: '#16171C' },
+      },
+      header: {
+        type: 'box',
+        layout: 'horizontal',
+        paddingAll: '14px',
+        alignItems: 'center',
+        contents: [
+          {
+            type: 'box',
+            layout: 'vertical',
+            flex: 1,
+            contents: [
+              {
+                type: 'text',
+                text: 'BOOKX · ครบกำหนดพรุ่งนี้',
+                weight: 'bold',
+                size: 'xs',
+                color: '#38BDF8',
+              },
+              {
+                type: 'text',
+                text: `พรุ่งนี้มี ${items.length} รายการพร้อมกัน`,
+                weight: 'bold',
+                size: 'sm',
+                color: '#F5F5F7',
+                margin: 'xs',
+              },
+            ],
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            backgroundColor: '#332B14',
+            cornerRadius: 'sm',
+            paddingStart: '8px',
+            paddingEnd: '8px',
+            paddingTop: '4px',
+            paddingBottom: '4px',
+            flex: 0,
+            contents: [
+              {
+                type: 'text',
+                text: shortDate,
+                size: 'xxs',
+                weight: 'bold',
+                color: '#FBBF24',
+              },
+            ],
+          },
+        ],
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '16px',
+        contents: bodyContents,
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '12px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#1E3A8A',
+            height: 'sm',
+            action: {
+              type: 'uri',
+              label: `เปิด BookX เช็กทั้ง ${items.length} รายการ`,
+              uri: appUrl,
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+async function collectTomorrowAlerts(): Promise<NotifyItem[]> {
   await ensureSchema();
   const sql = getSql();
 
-  const [billsRows, subRows, eqRows] = await Promise.all([
-    sql`SELECT title, due_date, total_amount, status, splits FROM bills WHERE status = 'รอจ่าย'`,
-    sql`SELECT name, billing_cycle, price, next_billing_date, status FROM subscriptions WHERE status = 'ต่ออายุอยู่'`,
-    sql`SELECT name, status, warranty_expiry FROM equipment`,
+  const [billsRows, subRows] = await Promise.all([
+    sql`SELECT title, provider, due_date, total_amount, splits FROM bills WHERE status = 'รอจ่าย'`,
+    sql`SELECT name, billing_cycle, price, next_billing_date, payment_arrangement, payment_method FROM subscriptions WHERE status = 'ต่ออายุอยู่'`,
   ]);
 
-  const billAlerts: AlertLine[] = [];
+  const items: NotifyItem[] = [];
+
+  // 1. Credit Cards & Shopee bills due TOMORROW (days === 1)
   for (const row of billsRows) {
-    const days = daysUntilBangkok(row.due_date ? String(row.due_date) : null);
-    if (days !== null && days <= 5) {
-      const splits = Array.isArray(row.splits) ? row.splits : [];
-      const pendingOthers = splits.reduce((sum: number, s: Record<string, unknown>) => {
-        if (String(s?.person ?? '') !== 'ตัวเอง' && !Boolean(s?.settled)) {
-          return sum + (Number(s?.amount) || 0);
-        }
-        return sum;
-      }, 0);
-      const pendingNote = pendingOthers > 0 ? ` · ค้างโอน ${formatBaht(pendingOthers)}` : '';
-      billAlerts.push({
-        title: String(row.title ?? 'บิล'),
-        detail: `${formatDayLabel(days)} (${formatBaht(Number(row.total_amount ?? 0))}${pendingNote})`,
-        urgent: days <= 2,
-      });
+    const dueDateIso = row.due_date ? String(row.due_date) : '';
+    const days = daysUntilBangkok(dueDateIso);
+    if (days !== 1) continue;
+
+    const provider = String(row.provider ?? '').trim();
+    const title = String(row.title ?? 'บิล').trim() || 'บิล';
+    const billKind = classifyBillKind(provider, title);
+    if (!billKind) continue;
+
+    const totalAmount = Number(row.total_amount ?? 0);
+    const splits = Array.isArray(row.splits) ? (row.splits as Record<string, unknown>[]) : [];
+
+    let selfAmount = 0;
+    let pendingOthers = 0;
+    for (const s of splits) {
+      const person = String(s?.person ?? '');
+      const amt = Number(s?.amount) || 0;
+      if (person === 'ตัวเอง') {
+        selfAmount += amt;
+      } else if (!Boolean(s?.settled)) {
+        pendingOthers += amt;
+      }
     }
+
+    const meta: Array<{ label: string; value: string; highlight?: boolean }> = [
+      { label: 'จ่ายไม่เกินวันที่', value: `พรุ่งนี้ ${formatThaiFullDate(dueDateIso)}`, highlight: true },
+    ];
+    if (splits.length > 0 && selfAmount > 0) {
+      meta.push({ label: 'ส่วนของตัวเอง', value: formatBaht(selfAmount) });
+    }
+    if (pendingOthers > 0) {
+      meta.push({ label: 'รอเก็บจากคนอื่น', value: `${formatBaht(pendingOthers)} (ยังไม่โอน)`, highlight: true });
+    }
+
+    const multiSub =
+      pendingOthers > 0
+        ? `รอเก็บจากคนอื่น ${formatBaht(pendingOthers)}`
+        : provider || (billKind === 'shopee' ? 'Shopee' : 'บัตรเครดิต');
+
+    items.push({
+      kind: billKind,
+      name: title,
+      subtitle: provider || (billKind === 'shopee' ? 'Shopee' : 'บัตรเครดิต'),
+      amount: totalAmount,
+      dueDateIso,
+      meta,
+      multiSub,
+    });
   }
 
-  const subAlerts: AlertLine[] = [];
+  // 2. Subscriptions renewing TOMORROW (days === 1)
   for (const row of subRows) {
-    if (String(row.billing_cycle ?? '') === 'รายครั้ง') continue;
-    const days = daysUntilBangkok(
-      row.next_billing_date ? String(row.next_billing_date) : null
-    );
-    if (days !== null && days >= 0 && days <= 7) {
-      subAlerts.push({
-        title: String(row.name ?? 'Subscription'),
-        detail: `${formatDayLabel(days)} · ${formatBaht(Number(row.price ?? 0))}`,
-        urgent: days <= 2,
-      });
+    const cycle = String(row.billing_cycle ?? '');
+    if (cycle === 'รายครั้ง') continue;
+
+    const nextDateIso = row.next_billing_date ? String(row.next_billing_date) : '';
+    const days = daysUntilBangkok(nextDateIso);
+    if (days !== 1) continue;
+
+    const name = String(row.name ?? 'Subscription').trim() || 'Subscription';
+    const price = Number(row.price ?? 0);
+    const arrangement = String(row.payment_arrangement ?? 'จ่ายเอง').trim() || 'จ่ายเอง';
+    const method = String(row.payment_method ?? '').trim();
+
+    const meta: Array<{ label: string; value: string; highlight?: boolean }> = [
+      { label: 'วันตัดรอบ', value: `พรุ่งนี้ ${formatThaiFullDate(nextDateIso)}`, highlight: true },
+      { label: 'รูปแบบการจ่าย', value: arrangement },
+    ];
+    if (method) {
+      meta.push({ label: 'ช่องทางตัดเงิน', value: method });
     }
+
+    items.push({
+      kind: 'subscription',
+      name,
+      subtitle: `บริการ${cycle || 'รายเดือน'}ที่จะต่ออายุ`,
+      amount: price,
+      dueDateIso: nextDateIso,
+      meta,
+      multiSub: `${arrangement} · ${cycle || 'รายเดือน'}`,
+    });
   }
 
-  const equipmentAlerts: AlertLine[] = [];
-  for (const row of eqRows) {
-    const status = String(row.status ?? '');
-    const days = daysUntilBangkok(
-      row.warranty_expiry ? String(row.warranty_expiry) : null
-    );
-    if (status === 'ส่งซ่อม') {
-      equipmentAlerts.push({
-        title: String(row.name ?? 'อุปกรณ์'),
-        detail: 'อยู่ระหว่างส่งซ่อม',
-        urgent: true,
-      });
-    } else if (days !== null && days >= 0 && days <= 30) {
-      equipmentAlerts.push({
-        title: String(row.name ?? 'อุปกรณ์'),
-        detail: `ประกันเหลือ ${days} วัน`,
-        urgent: days <= 7,
-      });
-    }
-  }
-
-  return { billAlerts, subAlerts, equipmentAlerts };
+  return items;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -267,7 +667,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  // Auth check: GET = Vercel Cron (CRON_SECRET), POST = Authenticated user session
   let isTest = false;
   if (req.method === 'GET') {
     const cronSecret = process.env.CRON_SECRET?.trim();
@@ -284,29 +683,28 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   try {
-    const alerts = isDatabaseConfigured()
-      ? await collectAlerts()
-      : { billAlerts: [], subAlerts: [], equipmentAlerts: [] };
+    const items = isDatabaseConfigured() ? await collectTomorrowAlerts() : [];
+    const totalCount = items.length;
 
-    const totalCount =
-      alerts.billAlerts.length + alerts.subAlerts.length + alerts.equipmentAlerts.length;
-
-    // On scheduled daily Cron (not test), skip sending if there are 0 alerts to save free LINE quota
+    // On scheduled daily Cron (or summary trigger), skip sending if nothing is due tomorrow
     if (!isTest && totalCount === 0) {
       return res.status(200).json({
         ok: true,
         sent: false,
         totalCount: 0,
-        message: 'ไม่มีรายการใกล้ครบกำหนดในวันนี้ (ไม่ส่งข้อความเพื่อประหยัดโควตา LINE)',
+        message: 'พรุ่งนี้ไม่มีรายการครบกำหนด (ไม่ส่งข้อความเพื่อประหยัดโควตา LINE)',
       });
     }
 
     const host = req.headers.host ? `https://${req.headers.host}` : 'https://book-x-omega.vercel.app';
-    const flexMsg = buildFlexMessage({
-      ...alerts,
-      isTest,
-      appUrl: host.includes('localhost') ? 'https://book-x-omega.vercel.app' : host,
-    });
+    const appUrl = host.includes('localhost') ? 'https://book-x-omega.vercel.app' : host;
+
+    const flexMsg =
+      totalCount === 0
+        ? buildTestEmptyFlex(appUrl)
+        : totalCount === 1
+          ? buildSingleItemFlex(items[0], appUrl)
+          : buildMultiItemsFlex(items, appUrl);
 
     const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {
       method: 'POST',
@@ -332,10 +730,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ok: true,
       sent: true,
       totalCount,
+      layout: totalCount === 0 ? 'test' : totalCount === 1 ? 'single' : 'multi',
       counts: {
-        bills: alerts.billAlerts.length,
-        subscriptions: alerts.subAlerts.length,
-        equipment: alerts.equipmentAlerts.length,
+        bills: items.filter((i) => i.kind !== 'subscription').length,
+        subscriptions: items.filter((i) => i.kind === 'subscription').length,
       },
     });
   } catch (err) {

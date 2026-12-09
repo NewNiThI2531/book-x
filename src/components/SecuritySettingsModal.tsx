@@ -494,12 +494,12 @@ export function SecuritySettingsModal({
                 </span>
               </div>
               <p className="text-xs text-[#98989D] leading-relaxed">
-                ระบบจะตรวจสอบและส่งสรุปเข้า LINE อัตโนมัติทุกเช้า <strong className="text-[#F5F5F7]">08:00 น. (เวลาไทย)</strong> เฉพาะวันที่มีรายการต้องเตือน เพื่อประหยัดโควตาฟรี 200 ข้อความ/เดือน:
+                ระบบจะตรวจสอบและส่งเข้า LINE อัตโนมัติทุกเช้า <strong className="text-[#F5F5F7]">08:00 น. (เวลาไทย)</strong> เฉพาะรายการที่<strong className="text-[#F5F5F7]">ครบกำหนดพรุ่งนี้ (ล่วงหน้า 1 วัน)</strong> เพื่อประหยัดโควตาฟรี:
               </p>
               <ul className="text-[11px] text-[#98989D] space-y-1 list-disc list-inside">
-                <li>บิล / บัตรเครดิตที่รอจ่าย ครบกำหนดภายใน 5 วัน หรือเลยกำหนด</li>
-                <li>Subscription ที่ใกล้ตัดรอบภายใน 7 วัน</li>
-                <li>อุปกรณ์ส่งซ่อม หรือประกันใกล้หมดภายใน 30 วัน</li>
+                <li>Subscription ที่สถานะต่ออายุอยู่และตัดรอบพรุ่งนี้</li>
+                <li>บิลบัตรเครดิต &amp; Shopee (SPayLater / SEasyCash) ที่รอจ่ายและครบกำหนดพรุ่งนี้</li>
+                <li>พรุ่งนี้มี 1 รายการ → การ์ดเดี่ยวเน้นยอดชัด / ตรงกันหลายรายการ → รวมเป็น 1 ข้อความ</li>
               </ul>
             </div>
 
