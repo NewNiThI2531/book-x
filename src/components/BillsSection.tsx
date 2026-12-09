@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  CalendarRange,
   Check,
   ChevronDown,
   Download,
@@ -39,6 +40,7 @@ import { BillFormModal } from './BillFormModal';
 import { BillsHistoryView } from './BillsHistoryView';
 import { BillsProviderSummary } from './BillsProviderSummary';
 import { BillsTreeView } from './BillsTreeView';
+import { InstallmentFormModal } from './InstallmentFormModal';
 import { LoadingState } from './LoadingState';
 
 interface BillsSectionProps {
@@ -83,6 +85,7 @@ export function BillsSection({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const [formOpen, setFormOpen] = useState(false);
+  const [installmentOpen, setInstallmentOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Bill | null>(null);
   const [quickProvider, setQuickProvider] = useState<string | undefined>(undefined);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
@@ -509,6 +512,14 @@ export function BillsSection({
               {item.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setInstallmentOpen(true)}
+            className="h-9 sm:h-8 px-3 rounded-md bg-violet-500/12 border border-violet-400/35 hover:bg-violet-500/20 hover:border-violet-400/60 text-xs font-semibold text-violet-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer sm:ml-auto"
+          >
+            <CalendarRange className="w-3.5 h-3.5" />
+            <span>+ ผ่อนจ่าย (รายเดือน)</span>
+          </button>
         </div>
       </div>
 
@@ -1408,6 +1419,12 @@ export function BillsSection({
         onSubmit={handleFormSubmit}
         onSubmitMany={onCreateMany}
         onDelete={onDelete}
+      />
+      {/* Installment Plan Modal */}
+      <InstallmentFormModal
+        open={installmentOpen}
+        onClose={() => setInstallmentOpen(false)}
+        onSubmitMany={onCreateMany}
       />
     </section>
   );

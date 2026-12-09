@@ -125,11 +125,15 @@ export function currentYearMonth(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export function nextYearMonth(yearMonth: string): string {
+export function addMonths(yearMonth: string, offset: number): string {
   const match = /^(\d{4})-(\d{2})$/.exec(yearMonth.trim());
   if (!match) return yearMonth;
-  const d = new Date(Number(match[1]), Number(match[2]), 1); // monthIdx + 1
+  const d = new Date(Number(match[1]), Number(match[2]) - 1 + offset, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function nextYearMonth(yearMonth: string): string {
+  return addMonths(yearMonth, 1);
 }
 
 export const POST_CUTOFF_TAG = '[หลังตัดรอบ]';
