@@ -44,7 +44,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 animate-modal-backdrop"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={title || 'Modal'}
@@ -55,9 +55,13 @@ export function Modal({
       }}
     >
       <div
-        className={`w-full ${maxWidthClass} max-h-[90vh] flex flex-col bg-[#1C1C1E] border border-[#2C2C2E] rounded-lg shadow-2xl overflow-hidden animate-modal-panel`}
+        className={`w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90vh] flex flex-col bg-[#1C1C1E] border-t sm:border border-[#2C2C2E] rounded-t-2xl sm:rounded-lg shadow-2xl overflow-hidden animate-modal-panel pb-[env(safe-area-inset-bottom)] sm:pb-0`}
         onMouseDown={(e) => e.stopPropagation()}
       >
+        {/* iOS Sheet Drag Indicator on Mobile */}
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0">
+          <div className="w-9 h-1 rounded-full bg-[#3A3A3C]" />
+        </div>
         {!hideHeader && (
           <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[#2C2C2E] bg-[#171719]/60 shrink-0">
             <div className="min-w-0">

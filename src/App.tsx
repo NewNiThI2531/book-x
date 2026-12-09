@@ -351,7 +351,7 @@ export function App() {
         onSignOut={() => void handleSignOut('manual')}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8">
         {activeSection === 'equipment' ? (
           <EquipmentSection
             items={equipment}
@@ -389,7 +389,7 @@ export function App() {
       />
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-3.5 py-2.5 rounded-md bg-[#222225] border border-[#48484A] text-xs font-medium text-[#F5F5F7] shadow-xl animate-modal-panel">
+        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center justify-center sm:justify-start gap-2 px-3.5 py-2.5 rounded-md bg-[#222225] border border-[#48484A] text-xs font-medium text-[#F5F5F7] shadow-xl animate-modal-panel">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toast}</span>
         </div>

@@ -420,8 +420,88 @@ export function EquipmentSection({
           </p>
         </div>
       ) : viewMode === 'list' ? (
-        /* Refined Midnight Slate Spreadsheet Table */
-        <div className="rounded-lg border border-[#2C2C2E] border-t-2 border-t-sky-400/60 bg-[#1C1C1E] overflow-hidden shadow-sm shadow-black/20">
+        <>
+          {/* iPhone (< md) Compact Touch Card List — zero horizontal scroll */}
+          <div className="md:hidden space-y-2.5">
+            {filteredItems.map((item) => {
+              const warranty = getWarrantySummary(item.warrantyExpiry);
+              const needsAttn = equipmentNeedsAttention(item);
+              const isInactive = item.status === 'ไม่ได้ใช้' || item.status === 'ส่งคืนแล้ว';
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setDetailItem(item)}
+                  className={`w-full text-left p-3.5 rounded-lg bg-[#1C1C1E] border border-[#2C2C2E] active:bg-[#222225] transition-colors cursor-pointer space-y-2.5 ${
+                    needsAttn ? 'border-l-2 border-l-amber-400/80' : ''
+                  } ${isInactive ? 'opacity-65' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-10 rounded-md bg-[#121212] border border-[#2C2C2E] overflow-hidden flex items-center justify-center shrink-0">
+                        {item.imageUrl ? (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Laptop className="w-4 h-4 text-sky-400/70" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[#F5F5F7] truncate">{item.name}</p>
+                        <p className="text-[11px] text-[#98989D] truncate mt-0.5">
+                          {item.brand ? `${item.brand} · ` : ''}
+                          {item.category}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-sm font-semibold text-[#F5F5F7] tabular-nums shrink-0">
+                      {formatBaht(item.price)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#2C2C2E]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded-sm text-[11px] font-medium border ${EQUIPMENT_OWNER_STYLES[item.ownerType]}`}
+                      >
+                        {item.ownerType}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-sm text-[11px] font-medium border ${EQUIPMENT_STATUS_STYLES[item.status]}`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[11px] ${
+                        warranty.tone === 'warning'
+                          ? 'text-amber-300 font-medium'
+                          : warranty.tone === 'expired'
+                            ? 'text-rose-300'
+                            : 'text-[#98989D]'
+                      }`}
+                    >
+                      {warranty.label}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-[#222225] border border-[#2C2C2E] text-xs font-medium">
+              <span className="text-[#98989D]">รวมที่แสดง ({filteredItems.length} รายการ)</span>
+              <span className="text-sky-300 font-semibold tabular-nums">
+                {formatBaht(filteredTotalValue)}
+              </span>
+            </div>
+          </div>
+
+          {/* iPad 10 & Desktop (md+) Spreadsheet Table */}
+          <div className="hidden md:block rounded-lg border border-[#2C2C2E] border-t-2 border-t-sky-400/60 bg-[#1C1C1E] overflow-hidden shadow-sm shadow-black/20">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse min-w-[780px]">
               <thead>
@@ -535,6 +615,7 @@ export function EquipmentSection({
             </table>
           </div>
         </div>
+        </>
       ) : (
         /* Grid View */
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
