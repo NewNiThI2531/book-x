@@ -36,6 +36,8 @@ export interface CardCyclePreset {
   statementDay: number;
   dueDay: number;
   dueMonthOffset: 0 | 1;
+  /** Optional: compute due date as exact N days after statementDate instead of fixed day */
+  dueDaysAfterStatement?: number;
   ruleSummary: string;
 }
 
@@ -47,7 +49,8 @@ export const CREDIT_CARD_PRESETS: CardCyclePreset[] = [
     statementDay: 17,
     dueDay: 1,
     dueMonthOffset: 1,
-    ruleSummary: 'ตัดรอบ 17 ทุกเดือน · จ่ายไม่เกิน 1 เดือนถัดไป',
+    dueDaysAfterStatement: 15,
+    ruleSummary: 'ตัดรอบ 17 ทุกเดือน · จ่ายไม่เกิน 15 วันหลังตัดรอบ',
   },
   {
     key: 'Kasikornbank',
@@ -63,9 +66,9 @@ export const CREDIT_CARD_PRESETS: CardCyclePreset[] = [
     label: 'TTB',
     defaultTitle: 'TMBThanachart Bank (TTB) Credit Card',
     statementDay: 20,
-    dueDay: 9,
+    dueDay: 8,
     dueMonthOffset: 1,
-    ruleSummary: 'ตัดรอบ 20 ทุกเดือน · จ่ายไม่เกิน 9 เดือนถัดไป',
+    ruleSummary: 'ตัดรอบ 20 ทุกเดือน · จ่ายไม่เกิน 8 เดือนถัดไป',
   },
   {
     key: 'Shopee SPayLater',
@@ -115,7 +118,14 @@ export function computeCardCycle(
   const cycleStartDate = `${prevStatement.getFullYear()}-${String(prevStatement.getMonth() + 1).padStart(2, '0')}-${String(prevStatement.getDate()).padStart(2, '0')}`;
 
   const statementDate = toIsoDate(year, monthIdx, preset.statementDay);
-  const dueDate = toIsoDate(year, monthIdx + preset.dueMonthOffset, preset.dueDay);
+  let dueDate: string;
+  if (typeof preset.dueDaysAfterStatement === 'number') {
+    const st = new Date(year, monthIdx, preset.statementDay);
+    st.setDate(st.getDate() + preset.dueDaysAfterStatement);
+    dueDate = `${st.getFullYear()}-${String(st.getMonth() + 1).padStart(2, '0')}-${String(st.getDate()).padStart(2, '0')}`;
+  } else {
+    dueDate = toIsoDate(year, monthIdx + preset.dueMonthOffset, preset.dueDay);
+  }
 
   return { cycleStartDate, statementDate, dueDate };
 }
