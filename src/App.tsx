@@ -5,8 +5,10 @@ import { EquipmentSection } from './components/EquipmentSection';
 import { Header } from './components/Header';
 import { LockScreen } from './components/LockScreen';
 import { SecuritySettingsModal } from './components/SecuritySettingsModal';
+import { StatusPage, type HttpStatusCode } from './components/StatusPage';
 import { SubscriptionSection } from './components/SubscriptionSection';
 import { IDLE_TIMEOUT_MS, useIdleTimeout } from './hooks/useIdleTimeout';
+import { checkSiteMaintenance, type SiteMaintenanceStatus } from './lib/maintenance';
 import {
   UnauthorizedError,
   changePassword,
@@ -42,10 +44,47 @@ import type {
   SubscriptionInput,
 } from './types';
 
+const KNOWN_STATUS_CODES = new Set<HttpStatusCode>([400, 401, 403, 404, 500, 503]);
+
+type RouteView =
+  | { kind: 'app'; initialSection?: AppSection }
+  | { kind: 'maintenance' }
+  | { kind: 'status'; code: HttpStatusCode };
+
+function resolveRoute(pathname: string): RouteView {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/' || normalized === '/index.html') {
+    return { kind: 'app' };
+  }
+  if (normalized === '/equipment') return { kind: 'app', initialSection: 'equipment' };
+  if (normalized === '/subscriptions') return { kind: 'app', initialSection: 'subscriptions' };
+  if (normalized === '/bills') return { kind: 'app', initialSection: 'bills' };
+  if (normalized === '/maintenance') return { kind: 'maintenance' };
+
+  const statusMatch = /^\/status\/(\d{3})$/.exec(normalized);
+  if (statusMatch) {
+    const parsed = Number(statusMatch[1]) as HttpStatusCode;
+    if (KNOWN_STATUS_CODES.has(parsed)) {
+      return { kind: 'status', code: parsed };
+    }
+  }
+  return { kind: 'status', code: 404 };
+}
+
 export function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const route = resolveRoute(pathname);
+
+  const [maintenanceStatus, setMaintenanceStatus] = useState<SiteMaintenanceStatus | null>(null);
+  const [checkingMaintenance, setCheckingMaintenance] = useState(false);
+
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [lockNotice, setLockNotice] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<AppSection>('equipment');
+  const [activeSection, setActiveSection] = useState<AppSection>(() =>
+    route.kind === 'app' && route.initialSection ? route.initialSection : 'equipment'
+  );
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
@@ -93,18 +132,58 @@ export function App() {
     }
   }, [handleUnauthorized]);
 
+  const navigateHome = useCallback(() => {
+    if (window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+      setPathname('/');
+    }
+  }, []);
+
+  const handleRecheckMaintenance = useCallback(async () => {
+    setCheckingMaintenance(true);
+    try {
+      const next = await checkSiteMaintenance({ forceRefresh: true });
+      setMaintenanceStatus(next);
+      if (!next.maintenance && window.location.pathname === '/maintenance') {
+        navigateHome();
+      }
+    } finally {
+      setCheckingMaintenance(false);
+    }
+  }, [navigateHome]);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   useEffect(() => {
     let active = true;
     (async () => {
-      const status = await getAuthStatus();
+      const [siteStatus, status] = await Promise.all([
+        checkSiteMaintenance(),
+        getAuthStatus(),
+      ]);
       if (!active) return;
+      setMaintenanceStatus(siteStatus);
       setAuthStatus(status);
-      if (status.authenticated) {
+      if (!siteStatus.maintenance && status.authenticated) {
         await loadAllData();
       }
     })();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkSiteMaintenance().then((siteStatus) => {
+          if (active) setMaintenanceStatus(siteStatus);
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [loadAllData]);
 
@@ -318,7 +397,32 @@ export function App() {
     }
   };
 
-  if (!authStatus) {
+  // 1. Remote Maintenance Mode (Console Center) or explicit /maintenance route
+  if (maintenanceStatus?.maintenance || route.kind === 'maintenance') {
+    return (
+      <StatusPage
+        code={503}
+        siteName={maintenanceStatus?.siteName}
+        updatedAt={maintenanceStatus?.updatedAt}
+        checking={checkingMaintenance}
+        onRetry={() => void handleRecheckMaintenance()}
+      />
+    );
+  }
+
+  // 2. Catch-all 404 or explicit /status/:code preview route
+  if (route.kind === 'status') {
+    return (
+      <StatusPage
+        code={route.code}
+        onGoHome={navigateHome}
+        onSignIn={navigateHome}
+        onRetry={() => window.location.reload()}
+      />
+    );
+  }
+
+  if (!authStatus || !maintenanceStatus) {
     return (
       <div className="min-h-screen bg-[#121212] flex flex-col items-center justify-center px-4 animate-fade-in">
         <img
