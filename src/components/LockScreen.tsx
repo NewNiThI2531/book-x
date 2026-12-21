@@ -15,6 +15,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { AppMode, MfaSetupPayload } from '../types';
+import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
 interface LockScreenProps {
   mode: AppMode;
@@ -331,6 +332,7 @@ export function LockScreen({
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {needsPasswordSetup && <PasswordStrengthMeter password={password} />}
               </div>
 
               {needsPasswordSetup && (

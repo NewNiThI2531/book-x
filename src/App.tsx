@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowDown, CheckCircle2, Loader2, RotateCcw } from 'lucide-react';
 import { BillsSection } from './components/BillsSection';
 import { EquipmentSection } from './components/EquipmentSection';
 import { Header } from './components/Header';
@@ -9,6 +9,7 @@ import { StatusPage, type HttpStatusCode } from './components/StatusPage';
 import { SubscriptionSection } from './components/SubscriptionSection';
 import { UserManagementModal } from './components/UserManagementModal';
 import { IDLE_TIMEOUT_MS, useIdleTimeout } from './hooks/useIdleTimeout';
+import { usePullToRefresh } from './hooks/usePullToRefresh';
 import { checkSiteMaintenance, type SiteMaintenanceStatus } from './lib/maintenance';
 import {
   FULL_ADMIN_PERMISSIONS,
@@ -100,13 +101,24 @@ export function App() {
   const [loadingData, setLoadingData] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const [usersModalOpen, setUsersModalOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    onUndo?: () => void;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === message ? null : prev));
-    }, 2600);
+  const showToast = useCallback((message: string, onUndo?: () => void) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    setToast({ message, onUndo });
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        setToast(null);
+        toastTimerRef.current = null;
+      },
+      onUndo ? 4500 : 2600
+    );
   }, []);
 
   const handleUnauthorized = useCallback((notice?: string) => {
@@ -413,11 +425,50 @@ export function App() {
   };
 
   const handleUpdateBill = async (id: string, input: BillInput) => {
+    const previousBill = bills.find((item) => item.id === id) ?? null;
+    // Optimistic UI: reflect changes immediately, roll back on failure
+    if (previousBill) {
+      setBills((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, ...input, updatedAt: new Date().toISOString() } : item
+        )
+      );
+    }
     try {
       const updated = await updateBill(id, input);
       setBills((prev) => prev.map((item) => (item.id === id ? updated : item)));
-      showToast('บันทึกข้อมูลบิลแล้ว');
+      showToast(
+        'บันทึกข้อมูลบิลแล้ว',
+        previousBill
+          ? () => {
+              const revertPayload: BillInput = {
+                title: previousBill.title,
+                provider: previousBill.provider,
+                billingMonth: previousBill.billingMonth,
+                cycleStartDate: previousBill.cycleStartDate,
+                statementDate: previousBill.statementDate,
+                dueDate: previousBill.dueDate,
+                totalAmount: previousBill.totalAmount,
+                status: previousBill.status,
+                splits: previousBill.splits,
+                notes: previousBill.notes,
+              };
+              setBills((prev) => prev.map((b) => (b.id === id ? previousBill : b)));
+              void updateBill(id, revertPayload)
+                .then((reverted) => {
+                  setBills((prev) => prev.map((b) => (b.id === id ? reverted : b)));
+                  showToast('ย้อนคืนสถานะเดิมแล้ว');
+                })
+                .catch(() => {
+                  void loadAllData(authStatus?.user?.permissions);
+                });
+            }
+          : undefined
+      );
     } catch (err) {
+      if (previousBill) {
+        setBills((prev) => prev.map((item) => (item.id === id ? previousBill : item)));
+      }
       if (err instanceof UnauthorizedError) handleUnauthorized();
       throw err;
     }
@@ -433,6 +484,14 @@ export function App() {
       throw err;
     }
   };
+
+  const { pullDistance, refreshing, readyToRelease } = usePullToRefresh({
+    enabled: Boolean(authStatus?.authenticated && !securityModalOpen && !usersModalOpen),
+    onRefresh: async () => {
+      await loadAllData(authStatus?.user?.permissions);
+      showToast('อัปเดตข้อมูลล่าสุดแล้ว');
+    },
+  });
 
   // 1. Remote Maintenance Mode (Console Center) or explicit /maintenance route
   if (maintenanceStatus?.maintenance || route.kind === 'maintenance') {
@@ -530,6 +589,32 @@ export function App() {
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-8">
+        {/* Mobile Pull-to-Refresh Indicator */}
+        {(pullDistance > 10 || refreshing) && (
+          <div
+            className="md:hidden flex items-center justify-center overflow-hidden transition-all duration-150 mb-2"
+            style={{ height: `${Math.max(refreshing ? 40 : pullDistance * 0.65, 0)}px` }}
+          >
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1C1C1E] border border-[#2C2C2E] text-[11px] font-medium text-[#D1D1D6]">
+              {refreshing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />
+                  <span>กำลังรีเฟรชข้อมูล...</span>
+                </>
+              ) : (
+                <>
+                  <ArrowDown
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      readyToRelease ? 'rotate-180 text-emerald-400' : 'text-[#8E8E93]'
+                    }`}
+                  />
+                  <span>{readyToRelease ? 'ปล่อยเพื่อโหลดใหม่' : 'ดึงลงเพื่อรีเฟรช'}</span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         {effectiveSection === null ? (
           <div className="py-16 px-4 text-center rounded-lg bg-[#1C1C1E] border border-[#2C2C2E] max-w-md mx-auto">
             <p className="text-sm font-semibold text-[#F5F5F7]">ยังไม่ได้รับสิทธิ์เข้าดูหน้าข้อมูล</p>
@@ -614,9 +699,25 @@ export function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center justify-center sm:justify-start gap-2 px-3.5 py-2.5 rounded-md bg-[#222225] border border-[#48484A] text-xs font-medium text-[#F5F5F7] shadow-xl animate-modal-panel">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toast}</span>
+        <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center justify-between sm:justify-start gap-3 px-3.5 py-2.5 rounded-full bg-[#222225] border border-[#48484A] text-xs font-medium text-[#F5F5F7] shadow-xl animate-modal-panel">
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="truncate">{toast.message}</span>
+          </span>
+          {toast.onUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.onUndo;
+                setToast(null);
+                fn?.();
+              }}
+              className="px-2.5 py-1 rounded-full bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>เลิกทำ</span>
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -5,6 +5,7 @@ import {
   Database,
   Edit3,
   Eye,
+  Loader2,
   Plus,
   RefreshCw,
   Shield,
@@ -24,6 +25,7 @@ import type {
   UserRole,
 } from '../types';
 import { Modal } from './Modal';
+import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
 interface UserManagementModalProps {
   open: boolean;
@@ -203,12 +205,21 @@ export function UserManagementModal({
 
   const handleQuickToggleEnabled = async (u: ManagedUser) => {
     if (!canEdit || busyId) return;
+    const prevEnabled = u.isEnabled;
+    const nextEnabled = !prevEnabled;
     setBusyId(u.id);
     setError('');
+    // Optimistic UI: flip toggle immediately, roll back if API fails
+    setUsers((prev) =>
+      prev.map((item) => (item.id === u.id ? { ...item, isEnabled: nextEnabled } : item))
+    );
     try {
-      const updated = await onUpdateUser({ id: u.id, isEnabled: !u.isEnabled });
+      const updated = await onUpdateUser({ id: u.id, isEnabled: nextEnabled });
       setUsers((prev) => prev.map((item) => (item.id === u.id ? updated : item)));
     } catch (err) {
+      setUsers((prev) =>
+        prev.map((item) => (item.id === u.id ? { ...item, isEnabled: prevEnabled } : item))
+      );
       setError(err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนสถานะผู้ใช้ได้');
     } finally {
       setBusyId(null);
@@ -556,6 +567,7 @@ export function UserManagementModal({
                 placeholder="••••••••"
                 className="w-full h-10 sm:h-9 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-blue-400/60 focus:outline-none text-sm text-[#F5F5F7]"
               />
+              <PasswordStrengthMeter password={password} />
             </div>
 
             <div className="flex items-end gap-3">
@@ -685,7 +697,13 @@ export function UserManagementModal({
               disabled={submitting}
               className="h-9 px-4 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] disabled:opacity-50 text-[#F5F5F7] border border-blue-400/35 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {view === 'create' ? <Users className="w-3.5 h-3.5" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+              {submitting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : view === 'create' ? (
+                <Users className="w-3.5 h-3.5" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5" />
+              )}
               <span>
                 {submitting
                   ? 'กำลังบันทึก...'

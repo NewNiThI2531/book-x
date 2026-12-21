@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   RefreshCw,
   Send,
   Shield,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { MfaSetupPayload, UserProfile } from '../types';
 import { Modal } from './Modal';
+import { PasswordStrengthMeter } from './PasswordStrengthMeter';
 
 interface SecuritySettingsModalProps {
   open: boolean;
@@ -318,6 +320,7 @@ export function SecuritySettingsModal({
                 placeholder="อย่างน้อย 8 ตัวอักษร"
                 className="w-full h-9 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-[#48484A] focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366]"
               />
+              <PasswordStrengthMeter password={newPassword} />
             </div>
 
             <div>
@@ -330,8 +333,15 @@ export function SecuritySettingsModal({
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 autoComplete="new-password"
                 placeholder="กรอกรหัสผ่านใหม่อีกครั้ง"
-                className="w-full h-9 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-[#48484A] focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366]"
+                className={`w-full h-9 px-3 rounded-md bg-[#121212] border focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366] ${
+                  confirmPassword && confirmPassword !== newPassword
+                    ? 'border-rose-500/60'
+                    : 'border-[#2C2C2E] focus:border-[#48484A]'
+                }`}
               />
+              {confirmPassword && confirmPassword !== newPassword && (
+                <p className="text-[11px] text-rose-400 mt-1">ยืนยันรหัสผ่านใหม่ยังไม่ตรงกัน</p>
+              )}
             </div>
 
             {error && (
@@ -353,7 +363,11 @@ export function SecuritySettingsModal({
                 disabled={submitting}
                 className="h-9 px-4 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Shield className="w-3.5 h-3.5" />
+                {submitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Shield className="w-3.5 h-3.5" />
+                )}
                 <span>{submitting ? 'กำลังบันทึก...' : 'อัปเดตรหัสผ่าน'}</span>
               </button>
             </div>
