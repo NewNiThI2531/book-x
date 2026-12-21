@@ -3,11 +3,16 @@ import type {
   AuthStatus,
   Bill,
   BillInput,
+  CreateUserInput,
   Equipment,
   EquipmentInput,
+  ManagedUser,
   MfaSetupPayload,
   Subscription,
   SubscriptionInput,
+  UpdateUserInput,
+  UserPermissions,
+  UserProfile,
 } from '../types';
 import {
   demoChangePassword,
@@ -66,6 +71,44 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export const FULL_ADMIN_PERMISSIONS: UserPermissions = {
+  viewEquipment: true,
+  viewSubscriptions: true,
+  viewBills: true,
+  createData: true,
+  editData: true,
+  deleteData: true,
+  manageUsersView: true,
+  manageUsersCreate: true,
+  manageUsersEdit: true,
+  manageUsersDelete: true,
+  testLineNotify: true,
+};
+
+export const DEFAULT_USER_PERMISSIONS: UserPermissions = {
+  viewEquipment: true,
+  viewSubscriptions: true,
+  viewBills: true,
+  createData: true,
+  editData: true,
+  deleteData: false,
+  manageUsersView: false,
+  manageUsersCreate: false,
+  manageUsersEdit: false,
+  manageUsersDelete: false,
+  testLineNotify: false,
+};
+
+const DEMO_ADMIN_USER: UserProfile = {
+  id: 'demo-admin',
+  username: 'Administartor',
+  displayName: 'Administartor (Demo)',
+  role: 'admin',
+  isEnabled: true,
+  totpEnabled: false,
+  permissions: FULL_ADMIN_PERMISSIONS,
+};
+
 export async function getAuthStatus(): Promise<AuthStatus> {
   try {
     const res = await fetch('/api/auth/status', { credentials: 'include' });
@@ -83,18 +126,26 @@ export async function getAuthStatus(): Promise<AuthStatus> {
   }
 
   currentMode = 'demo';
+  const demoAuthed = demoIsAuthenticated();
+  const demoPending = demoIsMfaPending();
+  const demoMfaEnabled = demoHasMfa();
   return {
     mode: 'demo',
-    authenticated: demoIsAuthenticated(),
+    authenticated: demoAuthed,
     needsPasswordSetup: !demoHasPassword(),
-    needsMfaSetup: !demoHasMfa(),
-    mfaPending: demoIsMfaPending(),
+    needsMfaSetup: !demoMfaEnabled,
+    mfaPending: demoPending,
+    mfaOptionalPrompt: demoPending && !demoMfaEnabled,
     cloudinaryConfigured: false,
     lineConfigured: false,
+    user: demoAuthed || demoPending ? { ...DEMO_ADMIN_USER, totpEnabled: demoMfaEnabled } : null,
   };
 }
 
-export async function setupPassword(password: string): Promise<{ needsMfaSetup: boolean }> {
+export async function setupPassword(
+  password: string,
+  username = 'Administartor'
+): Promise<{ needsMfaSetup: boolean }> {
   if (currentMode === 'demo') {
     return demoSetupPassword(password);
   }
@@ -102,7 +153,7 @@ export async function setupPassword(password: string): Promise<{ needsMfaSetup: 
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ username, password }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -111,21 +162,97 @@ export async function setupPassword(password: string): Promise<{ needsMfaSetup: 
   return { needsMfaSetup: Boolean(data.needsMfaSetup ?? true) };
 }
 
-export async function login(password: string): Promise<{ needsMfaSetup: boolean }> {
+export async function login(
+  username: string,
+  password: string
+): Promise<{ needsMfaSetup: boolean; mfaRequired: boolean }> {
   if (currentMode === 'demo') {
-    return demoLogin(password);
+    const r = await demoLogin(password);
+    return { needsMfaSetup: r.needsMfaSetup, mfaRequired: !r.needsMfaSetup };
   }
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ username, password }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || 'รหัสผ่านไม่ถูกต้อง');
+    throw new Error(data.error || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
   }
-  return { needsMfaSetup: Boolean(data.needsMfaSetup) };
+  return {
+    needsMfaSetup: Boolean(data.needsMfaSetup),
+    mfaRequired: Boolean(data.mfaRequired),
+  };
+}
+
+export async function skipMfaSetup(): Promise<void> {
+  if (currentMode === 'demo') {
+    sessionStorage.setItem('bookx_demo_session', 'full');
+    return;
+  }
+  const res = await fetch('/api/auth/skip-mfa', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'ไม่สามารถข้ามขั้นตอน MFA ได้');
+  }
+}
+
+export async function disableMfa(currentPassword: string): Promise<void> {
+  if (currentMode === 'demo') {
+    localStorage.removeItem('bookx_demo_mfa_v1');
+    return;
+  }
+  await fetchJson('/api/auth/mfa/disable', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword }),
+  });
+}
+
+// --- Admin Users Management API ---
+
+export async function listUsers(): Promise<ManagedUser[]> {
+  if (currentMode === 'demo') {
+    const now = new Date().toISOString();
+    return [{ ...DEMO_ADMIN_USER, totpEnabled: demoHasMfa(), createdAt: now, updatedAt: now }];
+  }
+  const data = await fetchJson<{ users: ManagedUser[] }>('/api/users');
+  return data.users;
+}
+
+export async function createUser(input: CreateUserInput): Promise<ManagedUser> {
+  if (currentMode === 'demo') {
+    throw new Error('การจัดการหลายผู้ใช้รองรับเฉพาะโหมดฐานข้อมูล Neon Postgres');
+  }
+  const data = await fetchJson<{ user: ManagedUser }>('/api/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  return data.user;
+}
+
+export async function updateUser(input: UpdateUserInput): Promise<ManagedUser> {
+  if (currentMode === 'demo') {
+    throw new Error('การจัดการหลายผู้ใช้รองรับเฉพาะโหมดฐานข้อมูล Neon Postgres');
+  }
+  const data = await fetchJson<{ user: ManagedUser }>('/api/users', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  });
+  return data.user;
+}
+
+export async function deleteUser(id: string): Promise<void> {
+  if (currentMode === 'demo') {
+    throw new Error('การจัดการหลายผู้ใช้รองรับเฉพาะโหมดฐานข้อมูล Neon Postgres');
+  }
+  await fetchJson(`/api/users?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 }
 
 export async function requestMfaSetup(currentPassword?: string): Promise<MfaSetupPayload> {

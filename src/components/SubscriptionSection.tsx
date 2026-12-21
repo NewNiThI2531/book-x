@@ -36,6 +36,9 @@ import { SubscriptionFormModal } from './SubscriptionFormModal';
 interface SubscriptionSectionProps {
   items: Subscription[];
   loading: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onCreate: (input: SubscriptionInput) => Promise<void>;
   onUpdate: (id: string, input: SubscriptionInput) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -44,6 +47,9 @@ interface SubscriptionSectionProps {
 export function SubscriptionSection({
   items,
   loading,
+  canCreate = true,
+  canEdit = true,
+  canDelete = true,
   onCreate,
   onUpdate,
   onDelete,
@@ -253,17 +259,19 @@ export function SubscriptionSection({
             <Download className="w-3.5 h-3.5" />
             <span>ส่งออก CSV</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingItem(null);
-              setFormOpen(true);
-            }}
-            className="h-10 sm:h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>เพิ่ม Subscription</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingItem(null);
+                setFormOpen(true);
+              }}
+              className="h-10 sm:h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>เพิ่ม Subscription</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -687,14 +695,14 @@ export function SubscriptionSection({
 
       {/* Add / Edit Modal */}
       <SubscriptionFormModal
-        open={formOpen}
+        open={formOpen && (editingItem ? canEdit : canCreate)}
         editingItem={editingItem}
         onClose={() => {
           setFormOpen(false);
           setEditingItem(null);
         }}
         onSubmit={handleFormSubmit}
-        onDelete={onDelete}
+        onDelete={canDelete ? onDelete : undefined}
       />
     </section>
   );

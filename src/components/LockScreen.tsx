@@ -22,15 +22,21 @@ interface LockScreenProps {
   needsMfaSetup: boolean;
   initialMfaPending: boolean;
   notice?: string | null;
-  onLogin: (password: string) => Promise<{ needsMfaSetup: boolean }>;
-  onSetupPassword: (password: string) => Promise<{ needsMfaSetup: boolean }>;
+  onLogin: (username: string, password: string) => Promise<{ needsMfaSetup: boolean; mfaRequired: boolean }>;
+  onSetupPassword: (password: string, username?: string) => Promise<{ needsMfaSetup: boolean }>;
+  onSkipMfa: () => Promise<void>;
   onRequestMfaSetup: () => Promise<MfaSetupPayload>;
   onVerifyMfaSetup: (code: string) => Promise<{ backupCodes: string[] }>;
   onVerifyMfaChallenge: (code: string, useBackupCode: boolean) => Promise<void>;
   onCompleteAuth: () => Promise<void>;
 }
 
-type GateStage = 'password' | 'mfa_setup' | 'mfa_backup_codes' | 'mfa_challenge';
+type GateStage =
+  | 'password'
+  | 'mfa_optional_prompt'
+  | 'mfa_setup'
+  | 'mfa_backup_codes'
+  | 'mfa_challenge';
 
 export function LockScreen({
   mode,
@@ -40,6 +46,7 @@ export function LockScreen({
   notice,
   onLogin,
   onSetupPassword,
+  onSkipMfa,
   onRequestMfaSetup,
   onVerifyMfaSetup,
   onVerifyMfaChallenge,
@@ -47,11 +54,12 @@ export function LockScreen({
 }: LockScreenProps) {
   const [stage, setStage] = useState<GateStage>(() => {
     if (initialMfaPending) {
-      return needsMfaSetup ? 'mfa_setup' : 'mfa_challenge';
+      return needsMfaSetup ? 'mfa_optional_prompt' : 'mfa_challenge';
     }
     return 'password';
   });
 
+  const [username, setUsername] = useState(needsPasswordSetup ? 'Administartor' : '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -102,10 +110,10 @@ export function LockScreen({
       }
       setSubmitting(true);
       try {
-        const res = await onSetupPassword(password);
+        const res = await onSetupPassword(password, username.trim() || 'Administartor');
         setPassword('');
         setConfirmPassword('');
-        setStage(res.needsMfaSetup ? 'mfa_setup' : 'mfa_challenge');
+        setStage(res.needsMfaSetup ? 'mfa_optional_prompt' : 'mfa_challenge');
       } catch (err) {
         setError(err instanceof Error ? err.message : 'ไม่สามารถตั้งรหัสผ่านได้');
       } finally {
@@ -114,6 +122,10 @@ export function LockScreen({
       return;
     }
 
+    if (mode === 'postgres' && !username.trim()) {
+      setError('กรุณากรอกชื่อผู้ใช้ (Username)');
+      return;
+    }
     if (!password) {
       setError('กรุณากรอกรหัสผ่าน');
       return;
@@ -121,11 +133,24 @@ export function LockScreen({
 
     setSubmitting(true);
     try {
-      const res = await onLogin(password);
+      const res = await onLogin(username.trim() || 'Administartor', password);
       setPassword('');
-      setStage(res.needsMfaSetup ? 'mfa_setup' : 'mfa_challenge');
+      setStage(res.needsMfaSetup ? 'mfa_optional_prompt' : 'mfa_challenge');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'รหัสผ่านไม่ถูกต้อง');
+      setError(err instanceof Error ? err.message : 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSkipMfaNow = async () => {
+    setError('');
+    setSubmitting(true);
+    try {
+      await onSkipMfa();
+      await onCompleteAuth();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถข้ามขั้นตอน MFA ได้');
     } finally {
       setSubmitting(false);
     }
@@ -231,13 +256,15 @@ export function LockScreen({
               <h2 className="text-sm font-medium text-[#F5F5F7]">
                 {stage === 'password'
                   ? needsPasswordSetup
-                    ? 'ขั้นที่ 1/2: ตั้งรหัสผ่านเริ่มต้น'
-                    : 'ขั้นที่ 1/2: กรอกรหัสผ่าน'
-                  : stage === 'mfa_setup'
-                    ? 'ขั้นที่ 2/2: ตั้งค่า MFA (TOTP)'
-                    : stage === 'mfa_backup_codes'
-                      ? 'บันทึกรหัสกู้คืนฉุกเฉิน'
-                      : 'ขั้นที่ 2/2: ยืนยันรหัส MFA'}
+                    ? 'ตั้งค่าบัญชีผู้ดูแลระบบเริ่มต้น'
+                    : 'เข้าสู่ระบบ BookX'
+                  : stage === 'mfa_optional_prompt'
+                    ? 'ตั้งค่าความปลอดภัย MFA (เลือกได้)'
+                    : stage === 'mfa_setup'
+                      ? 'ตั้งค่า MFA (TOTP)'
+                      : stage === 'mfa_backup_codes'
+                        ? 'บันทึกรหัสกู้คืนฉุกเฉิน'
+                        : 'ยืนยันรหัส MFA 6 หลัก'}
               </h2>
             </div>
 
@@ -269,6 +296,21 @@ export function LockScreen({
 
               <div>
                 <label className="block text-xs font-medium text-[#A1A1A6] mb-1.5">
+                  ชื่อผู้ใช้ (Username)
+                </label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  autoFocus
+                  autoComplete="username"
+                  placeholder="Administartor"
+                  className="w-full h-10 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-[#48484A] focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#A1A1A6] mb-1.5">
                   {needsPasswordSetup ? 'รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)' : 'รหัสผ่าน'}
                 </label>
                 <div className="relative">
@@ -276,9 +318,8 @@ export function LockScreen({
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    autoFocus
                     autoComplete={needsPasswordSetup ? 'new-password' : 'current-password'}
-                    placeholder={needsPasswordSetup ? 'อย่างน้อย 8 ตัวอักษร' : 'กรอกรหัสผ่านหลัก'}
+                    placeholder={needsPasswordSetup ? 'อย่างน้อย 8 ตัวอักษร' : 'กรอกรหัสผ่าน'}
                     className="w-full h-10 pl-3 pr-10 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-[#48484A] focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366]"
                   />
                   <button
@@ -323,6 +364,50 @@ export function LockScreen({
                 {!submitting && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
+          )}
+
+          {/* Stage 1.5: Optional MFA Prompt (User can set up MFA now or skip) */}
+          {stage === 'mfa_optional_prompt' && (
+            <div className="space-y-4">
+              <div className="p-3.5 rounded-md bg-[#121212] border border-[#2C2C2E] space-y-1.5">
+                <p className="text-xs font-medium text-[#F5F5F7]">
+                  บัญชีนี้ยังไม่ได้เปิดใช้งาน MFA (Authenticator)
+                </p>
+                <p className="text-xs text-[#98989D] leading-relaxed">
+                  คุณสามารถเปิดใช้งานรหัส OTP 6 หลักเพื่อความปลอดภัยเพิ่มเติมตอนนี้ หรือกดข้ามไปก่อนแล้วค่อยตั้งค่าภายหลังในเมนูตั้งค่าความปลอดภัยได้ครับ
+                </p>
+              </div>
+
+              {error && (
+                <div className="px-3 py-2 rounded-md bg-rose-500/10 border border-rose-500/25 text-xs text-rose-400">
+                  {error}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    setError('');
+                    setStage('mfa_setup');
+                  }}
+                  className="w-full h-10 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 font-medium text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>ตั้งค่า MFA ตอนนี้ (แนะนำ)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleSkipMfaNow()}
+                  className="w-full h-10 rounded-md bg-[#121212] hover:bg-[#222225] text-[#D1D1D6] hover:text-[#F5F5F7] border border-[#2C2C2E] hover:border-[#48484A] disabled:opacity-60 font-medium text-xs inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span>{submitting ? 'กำลังเข้าสู่ระบบ...' : 'ข้ามไปก่อน (เข้าใช้งานเลย)'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Stage 2a: First-time MFA Setup */}
@@ -400,6 +485,15 @@ export function LockScreen({
                 className="w-full h-10 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 font-medium text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <span>{submitting ? 'กำลังยืนยัน...' : 'ยืนยันและเปิดใช้งาน MFA'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSkipMfaNow()}
+                className="w-full h-9 rounded-md bg-transparent hover:bg-[#222225] text-[#98989D] hover:text-[#F5F5F7] text-xs font-medium transition-colors cursor-pointer"
+              >
+                ข้ามไปก่อน (ตั้งค่าทีหลังได้)
               </button>
             </form>
           )}

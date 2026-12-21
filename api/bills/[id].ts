@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ensureSchema, getSql, isDatabaseConfigured } from '../_lib/db.js';
-import { requireAuth } from '../_lib/auth.js';
+import { requireUserAuth } from '../_lib/auth.js';
 
 interface RawSplit {
   id?: unknown;
@@ -45,7 +45,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(503).json({ error: 'Database not configured (Demo Mode)' });
   }
 
-  if (!requireAuth(req, res)) return;
+  const requiredPerm = req.method === 'DELETE' ? 'deleteData' : 'editData';
+  if (!(await requireUserAuth(req, res, requiredPerm))) return;
 
   const id = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
   if (!id) {

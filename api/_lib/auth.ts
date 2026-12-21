@@ -8,10 +8,130 @@ export const SESSION_COOKIE_NAME = 'bookx_session';
 export const MFA_PENDING_COOKIE_NAME = 'bookx_mfa_pending';
 export const MFA_SETUP_COOKIE_NAME = 'bookx_mfa_setup';
 
+export const DEFAULT_ADMIN_USERNAME = 'Administartor';
+
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const PENDING_TTL_SECONDS = 60 * 10; // 10 minutes
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1 };
+
+export type UserRole = 'admin' | 'user';
+
+export interface UserPermissions {
+  viewEquipment: boolean;
+  viewSubscriptions: boolean;
+  viewBills: boolean;
+  createData: boolean;
+  editData: boolean;
+  deleteData: boolean;
+  manageUsersView: boolean;
+  manageUsersCreate: boolean;
+  manageUsersEdit: boolean;
+  manageUsersDelete: boolean;
+  testLineNotify: boolean;
+}
+
+export type PermissionKey = keyof UserPermissions;
+
+export const ADMIN_PERMISSIONS: UserPermissions = {
+  viewEquipment: true,
+  viewSubscriptions: true,
+  viewBills: true,
+  createData: true,
+  editData: true,
+  deleteData: true,
+  manageUsersView: true,
+  manageUsersCreate: true,
+  manageUsersEdit: true,
+  manageUsersDelete: true,
+  testLineNotify: true,
+};
+
+export const DEFAULT_USER_PERMISSIONS: UserPermissions = {
+  viewEquipment: true,
+  viewSubscriptions: true,
+  viewBills: true,
+  createData: true,
+  editData: true,
+  deleteData: false,
+  manageUsersView: false,
+  manageUsersCreate: false,
+  manageUsersEdit: false,
+  manageUsersDelete: false,
+  testLineNotify: false,
+};
+
+export function normalizePermissions(
+  raw: unknown,
+  role: UserRole = 'user'
+): UserPermissions {
+  const base = role === 'admin' ? ADMIN_PERMISSIONS : DEFAULT_USER_PERMISSIONS;
+  if (!raw || typeof raw !== 'object') return { ...base };
+  const obj = raw as Record<string, unknown>;
+  const pick = (k: PermissionKey) =>
+    typeof obj[k] === 'boolean' ? (obj[k] as boolean) : base[k];
+
+  return {
+    viewEquipment: pick('viewEquipment'),
+    viewSubscriptions: pick('viewSubscriptions'),
+    viewBills: pick('viewBills'),
+    createData: pick('createData'),
+    editData: pick('editData'),
+    deleteData: pick('deleteData'),
+    manageUsersView: pick('manageUsersView'),
+    manageUsersCreate: pick('manageUsersCreate'),
+    manageUsersEdit: pick('manageUsersEdit'),
+    manageUsersDelete: pick('manageUsersDelete'),
+    testLineNotify: pick('testLineNotify'),
+  };
+}
+
+export interface DbUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  passwordHash: string;
+  isEnabled: boolean;
+  totpSecretEnc: string | null;
+  totpEnabled: boolean;
+  backupCodes: string[];
+  permissions: UserPermissions;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function toPublicUser(user: DbUser) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName || user.username,
+    role: user.role,
+    isEnabled: user.isEnabled,
+    totpEnabled: user.totpEnabled,
+    permissions: user.permissions,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
+function rowToDbUser(r: Record<string, unknown>): DbUser {
+  const role: UserRole = r.role === 'admin' ? 'admin' : 'user';
+  return {
+    id: String(r.id),
+    username: String(r.username),
+    displayName: String(r.display_name || r.username || ''),
+    role,
+    passwordHash: String(r.password_hash),
+    isEnabled: r.is_enabled !== false,
+    totpSecretEnc: r.totp_secret_enc ? String(r.totp_secret_enc) : null,
+    totpEnabled: Boolean(r.totp_enabled),
+    backupCodes: Array.isArray(r.backup_codes) ? r.backup_codes.map(String) : [],
+    permissions: normalizePermissions(r.permissions, role),
+    createdAt: r.created_at ? new Date(String(r.created_at)).toISOString() : new Date().toISOString(),
+    updatedAt: r.updated_at ? new Date(String(r.updated_at)).toISOString() : new Date().toISOString(),
+  };
+}
 
 function scryptAsync(value: string, salt: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -22,19 +142,12 @@ function scryptAsync(value: string, salt: string): Promise<Buffer> {
   });
 }
 
-/**
- * Hash a password/secret using crypto.scrypt with a unique random 16-byte salt.
- * Format: "<32-char-hex-salt>:<128-char-hex-hash>"
- */
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString('hex');
   const derivedKey = await scryptAsync(password, salt);
   return `${salt}:${derivedKey.toString('hex')}`;
 }
 
-/**
- * Verify a password against a stored "salt:hash" string using crypto.timingSafeEqual.
- */
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
@@ -63,9 +176,6 @@ function getAesKey(): Buffer {
   return crypto.createHash('sha256').update(getAuthSecret(), 'utf8').digest();
 }
 
-/**
- * Encrypt sensitive data (e.g., TOTP secret) at rest using AES-256-GCM.
- */
 export function encryptSecret(plaintext: string): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', getAesKey(), iv);
@@ -74,9 +184,6 @@ export function encryptSecret(plaintext: string): string {
   return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
 }
 
-/**
- * Decrypt AES-256-GCM ciphertext produced by encryptSecret().
- */
 export function decryptSecret(ciphertext: string): string {
   const parts = ciphertext.split(':');
   if (parts.length !== 3) {
@@ -95,7 +202,7 @@ export function decryptSecret(ciphertext: string): string {
 
 // --- RFC 6238 TOTP Helpers ---
 
-export async function generateTotpSetup(): Promise<{
+export async function generateTotpSetup(label = 'BookX Ledger'): Promise<{
   secretBase32: string;
   otpauthUri: string;
   qrDataUrl: string;
@@ -103,7 +210,7 @@ export async function generateTotpSetup(): Promise<{
   const secret = new OTPAuth.Secret({ size: 20 });
   const totp = new OTPAuth.TOTP({
     issuer: 'BookX',
-    label: 'BookX Ledger',
+    label,
     algorithm: 'SHA1',
     digits: 6,
     period: 30,
@@ -138,7 +245,6 @@ export function verifyTotpCode(secretBase32: string, rawCode: string): boolean {
     secret: OTPAuth.Secret.fromBase32(secretBase32),
   });
 
-  // 30-second window with +-1 step tolerance
   return totp.validate({ token: cleaned, window: 1 }) !== null;
 }
 
@@ -188,7 +294,7 @@ export async function consumeBackupCode(
 // --- HMAC-SHA256 Signed Tokens & Cookies ---
 
 interface SignedTokenPayload {
-  sub: string;
+  sub: string; // userId (or legacy 'owner')
   stage: 'full' | 'mfa_pending' | 'mfa_setup';
   secretEnc?: string;
   iat: number;
@@ -196,13 +302,14 @@ interface SignedTokenPayload {
 }
 
 function signToken(
+  userId: string,
   stage: SignedTokenPayload['stage'],
   ttlSeconds: number,
   extra?: { secretEnc?: string }
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SignedTokenPayload = {
-    sub: 'owner',
+    sub: userId,
     stage,
     ...(extra ?? {}),
     iat: now,
@@ -247,18 +354,6 @@ function verifySignedToken(
   } catch {
     return null;
   }
-}
-
-export function createSessionToken(): string {
-  return signToken('full', SESSION_TTL_SECONDS);
-}
-
-export function createMfaPendingToken(): string {
-  return signToken('mfa_pending', PENDING_TTL_SECONDS);
-}
-
-export function createMfaSetupToken(secretEnc: string): string {
-  return signToken('mfa_setup', PENDING_TTL_SECONDS, { secretEnc });
 }
 
 export function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -313,15 +408,23 @@ function appendSetCookie(res: VercelResponse, cookieStr: string): void {
   }
 }
 
-export function setFullSessionCookie(req: VercelRequest, res: VercelResponse): void {
-  const token = createSessionToken();
+export function setFullSessionCookie(
+  req: VercelRequest,
+  res: VercelResponse,
+  userId: string
+): void {
+  const token = signToken(userId, 'full', SESSION_TTL_SECONDS);
   appendSetCookie(res, buildCookieString(req, SESSION_COOKIE_NAME, token, SESSION_TTL_SECONDS));
   appendSetCookie(res, buildCookieString(req, MFA_PENDING_COOKIE_NAME, '', 0));
   appendSetCookie(res, buildCookieString(req, MFA_SETUP_COOKIE_NAME, '', 0));
 }
 
-export function setMfaPendingCookie(req: VercelRequest, res: VercelResponse): void {
-  const token = createMfaPendingToken();
+export function setMfaPendingCookie(
+  req: VercelRequest,
+  res: VercelResponse,
+  userId: string
+): void {
+  const token = signToken(userId, 'mfa_pending', PENDING_TTL_SECONDS);
   appendSetCookie(res, buildCookieString(req, MFA_PENDING_COOKIE_NAME, token, PENDING_TTL_SECONDS));
   appendSetCookie(res, buildCookieString(req, SESSION_COOKIE_NAME, '', 0));
 }
@@ -329,9 +432,10 @@ export function setMfaPendingCookie(req: VercelRequest, res: VercelResponse): vo
 export function setMfaSetupCookie(
   req: VercelRequest,
   res: VercelResponse,
+  userId: string,
   secretEnc: string
 ): void {
-  const token = createMfaSetupToken(secretEnc);
+  const token = signToken(userId, 'mfa_setup', PENDING_TTL_SECONDS, { secretEnc });
   appendSetCookie(res, buildCookieString(req, MFA_SETUP_COOKIE_NAME, token, PENDING_TTL_SECONDS));
 }
 
@@ -341,82 +445,163 @@ export function clearAllAuthCookies(req: VercelRequest, res: VercelResponse): vo
   appendSetCookie(res, buildCookieString(req, MFA_SETUP_COOKIE_NAME, '', 0));
 }
 
-export function isRequestAuthenticated(req: VercelRequest): boolean {
+export function readSessionToken(req: VercelRequest): SignedTokenPayload | null {
   const cookies = parseCookies(req.headers.cookie);
-  return verifySignedToken(cookies[SESSION_COOKIE_NAME], 'full') !== null;
+  return verifySignedToken(cookies[SESSION_COOKIE_NAME], 'full');
 }
 
-export function isMfaPending(req: VercelRequest): boolean {
+export function readMfaPendingToken(req: VercelRequest): SignedTokenPayload | null {
   const cookies = parseCookies(req.headers.cookie);
-  return verifySignedToken(cookies[MFA_PENDING_COOKIE_NAME], 'mfa_pending') !== null;
+  return verifySignedToken(cookies[MFA_PENDING_COOKIE_NAME], 'mfa_pending');
 }
 
-export function readPendingSetupSecretEnc(req: VercelRequest): string | null {
+export function readPendingSetupPayload(req: VercelRequest): { userId: string; secretEnc: string } | null {
   const cookies = parseCookies(req.headers.cookie);
   const payload = verifySignedToken(cookies[MFA_SETUP_COOKIE_NAME], 'mfa_setup');
-  return payload?.secretEnc ?? null;
+  if (!payload || !payload.secretEnc) return null;
+  return { userId: payload.sub, secretEnc: payload.secretEnc };
 }
 
-export function requireAuth(req: VercelRequest, res: VercelResponse): boolean {
-  if (!isRequestAuthenticated(req)) {
-    res.status(401).json({ error: 'กรุณาเข้าสู่ระบบและยืนยัน MFA ก่อนดำเนินการ (Unauthorized)' });
-    return false;
-  }
-  return true;
-}
+// --- User Store & Auto-Migration from Legacy app_auth ---
 
-export interface AuthRecord {
-  passwordHash: string;
-  totpSecretEnc: string | null;
-  totpEnabled: boolean;
-  backupCodes: string[];
-}
-
-export async function getOrSeedAuthRecord(): Promise<AuthRecord | null> {
+export async function ensureUsersMigrated(): Promise<void> {
   await ensureSchema();
   const sql = getSql();
-  const rows = await sql`
+  const existingUsers = await sql`SELECT COUNT(*)::int AS cnt FROM users`;
+  const count = Number(existingUsers[0]?.cnt ?? 0);
+  if (count > 0) return;
+
+  // Migrate legacy app_auth ('primary') -> users ('Administartor')
+  const legacy = await sql`
     SELECT password_hash, totp_secret_enc, totp_enabled, backup_codes
     FROM app_auth
     WHERE id = 'primary'
     LIMIT 1
   `;
 
-  if (rows.length > 0 && typeof rows[0].password_hash === 'string') {
-    const r = rows[0];
-    return {
-      passwordHash: r.password_hash,
-      totpSecretEnc: r.totp_secret_enc ? String(r.totp_secret_enc) : null,
-      totpEnabled: Boolean(r.totp_enabled),
-      backupCodes: Array.isArray(r.backup_codes) ? r.backup_codes.map(String) : [],
-    };
+  if (legacy.length > 0 && typeof legacy[0].password_hash === 'string') {
+    const r = legacy[0];
+    await sql`
+      INSERT INTO users (
+        id, username, display_name, role, password_hash, is_enabled,
+        totp_secret_enc, totp_enabled, backup_codes, permissions, created_at, updated_at
+      )
+      VALUES (
+        'admin-primary',
+        ${DEFAULT_ADMIN_USERNAME},
+        ${DEFAULT_ADMIN_USERNAME},
+        'admin',
+        ${String(r.password_hash)},
+        TRUE,
+        ${r.totp_secret_enc ? String(r.totp_secret_enc) : null},
+        ${Boolean(r.totp_enabled)},
+        ${JSON.stringify(Array.isArray(r.backup_codes) ? r.backup_codes : [])}::jsonb,
+        ${JSON.stringify(ADMIN_PERMISSIONS)}::jsonb,
+        NOW(),
+        NOW()
+      )
+      ON CONFLICT (id) DO NOTHING
+    `;
+    return;
   }
 
+  // Fallback: seed from INITIAL_APP_PASSWORD if configured
   const initialPassword = process.env.INITIAL_APP_PASSWORD?.trim();
   if (initialPassword && initialPassword.length >= 8) {
     const hash = await hashPassword(initialPassword);
     await sql`
-      INSERT INTO app_auth (id, password_hash, totp_enabled, backup_codes, updated_at)
-      VALUES ('primary', ${hash}, FALSE, '[]'::jsonb, NOW())
+      INSERT INTO users (
+        id, username, display_name, role, password_hash, is_enabled,
+        totp_enabled, backup_codes, permissions, created_at, updated_at
+      )
+      VALUES (
+        'admin-primary',
+        ${DEFAULT_ADMIN_USERNAME},
+        ${DEFAULT_ADMIN_USERNAME},
+        'admin',
+        ${hash},
+        TRUE,
+        FALSE,
+        '[]'::jsonb,
+        ${JSON.stringify(ADMIN_PERMISSIONS)}::jsonb,
+        NOW(),
+        NOW()
+      )
       ON CONFLICT (id) DO NOTHING
     `;
-    const seeded = await sql`
-      SELECT password_hash, totp_secret_enc, totp_enabled, backup_codes
-      FROM app_auth
-      WHERE id = 'primary'
-      LIMIT 1
-    `;
-    if (seeded.length > 0) {
-      return {
-        passwordHash: String(seeded[0].password_hash),
-        totpSecretEnc: seeded[0].totp_secret_enc ? String(seeded[0].totp_secret_enc) : null,
-        totpEnabled: Boolean(seeded[0].totp_enabled),
-        backupCodes: Array.isArray(seeded[0].backup_codes)
-          ? seeded[0].backup_codes.map(String)
-          : [],
-      };
-    }
+  }
+}
+
+export async function hasAnyUsers(): Promise<boolean> {
+  await ensureUsersMigrated();
+  const sql = getSql();
+  const rows = await sql`SELECT id FROM users LIMIT 1`;
+  return rows.length > 0;
+}
+
+export async function findUserById(id: string): Promise<DbUser | null> {
+  await ensureUsersMigrated();
+  const sql = getSql();
+  const resolvedId = id === 'owner' ? 'admin-primary' : id;
+  const rows = await sql`SELECT * FROM users WHERE id = ${resolvedId} LIMIT 1`;
+  if (rows.length === 0) return null;
+  return rowToDbUser(rows[0] as Record<string, unknown>);
+}
+
+export async function findUserByUsername(username: string): Promise<DbUser | null> {
+  await ensureUsersMigrated();
+  const sql = getSql();
+  const clean = username.trim();
+  if (!clean) return null;
+  const rows = await sql`SELECT * FROM users WHERE LOWER(username) = LOWER(${clean}) LIMIT 1`;
+  if (rows.length === 0) return null;
+  return rowToDbUser(rows[0] as Record<string, unknown>);
+}
+
+export async function getSessionUser(req: VercelRequest): Promise<DbUser | null> {
+  const payload = readSessionToken(req);
+  if (!payload) return null;
+  const user = await findUserById(payload.sub);
+  if (!user || !user.isEnabled) return null;
+  return user;
+}
+
+export async function getMfaPendingUser(req: VercelRequest): Promise<DbUser | null> {
+  const payload = readMfaPendingToken(req);
+  if (!payload) return null;
+  const user = await findUserById(payload.sub);
+  if (!user || !user.isEnabled) return null;
+  return user;
+}
+
+export async function requireUserAuth(
+  req: VercelRequest,
+  res: VercelResponse,
+  requiredPermission?: PermissionKey
+): Promise<DbUser | null> {
+  const payload = readSessionToken(req);
+  if (!payload) {
+    res.status(401).json({ error: 'กรุณาเข้าสู่ระบบก่อนดำเนินการ (Unauthorized)' });
+    return null;
   }
 
-  return null;
+  const user = await findUserById(payload.sub);
+  if (!user) {
+    clearAllAuthCookies(req, res);
+    res.status(401).json({ error: 'ไม่พบบัญชีผู้ใช้ในระบบ กรุณาเข้าสู่ระบบใหม่' });
+    return null;
+  }
+
+  if (!user.isEnabled) {
+    clearAllAuthCookies(req, res);
+    res.status(403).json({ error: 'บัญชีนี้ถูกปิดการใช้งานโดยผู้ดูแลระบบ' });
+    return null;
+  }
+
+  if (requiredPermission && !user.permissions[requiredPermission]) {
+    res.status(403).json({ error: 'คุณไม่มีสิทธิ์ดำเนินการในส่วนนี้ (Forbidden)' });
+    return null;
+  }
+
+  return user;
 }

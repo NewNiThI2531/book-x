@@ -39,6 +39,9 @@ type EquipmentSort = 'newest' | 'price_desc' | 'price_asc' | 'warranty_asc' | 'n
 interface EquipmentSectionProps {
   items: Equipment[];
   loading: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onCreate: (input: EquipmentInput) => Promise<void>;
   onUpdate: (id: string, input: EquipmentInput) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -47,6 +50,9 @@ interface EquipmentSectionProps {
 export function EquipmentSection({
   items,
   loading,
+  canCreate = true,
+  canEdit = true,
+  canDelete = true,
   onCreate,
   onUpdate,
   onDelete,
@@ -246,17 +252,19 @@ export function EquipmentSection({
             <Download className="w-3.5 h-3.5" />
             <span>ส่งออก CSV</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditingItem(null);
-              setFormOpen(true);
-            }}
-            className="h-10 sm:h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>เพิ่มอุปกรณ์</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingItem(null);
+                setFormOpen(true);
+              }}
+              className="h-10 sm:h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>เพิ่มอุปกรณ์</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -778,11 +786,15 @@ export function EquipmentSection({
         item={detailItem}
         onClose={() => setDetailItem(null)}
         onEdit={(item) => {
+          if (!canEdit) return;
           setDetailItem(null);
           setEditingItem(item);
           setFormOpen(true);
         }}
-        onDelete={onDelete}
+        onDelete={async (id) => {
+          if (!canDelete) return;
+          await onDelete(id);
+        }}
       />
 
       <EquipmentFormModal

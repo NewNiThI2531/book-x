@@ -38,6 +38,25 @@ export async function ensureSchema(): Promise<void> {
   await sql`ALTER TABLE app_auth ADD COLUMN IF NOT EXISTS backup_codes JSONB NOT NULL DEFAULT '[]'::jsonb`;
 
   await sql`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'user',
+      password_hash TEXT NOT NULL,
+      is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      totp_secret_enc TEXT,
+      totp_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      backup_codes JSONB NOT NULL DEFAULT '[]'::jsonb,
+      permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username))`;
+
+  await sql`
     CREATE TABLE IF NOT EXISTS equipment (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,

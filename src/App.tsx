@@ -7,29 +7,37 @@ import { LockScreen } from './components/LockScreen';
 import { SecuritySettingsModal } from './components/SecuritySettingsModal';
 import { StatusPage, type HttpStatusCode } from './components/StatusPage';
 import { SubscriptionSection } from './components/SubscriptionSection';
+import { UserManagementModal } from './components/UserManagementModal';
 import { IDLE_TIMEOUT_MS, useIdleTimeout } from './hooks/useIdleTimeout';
 import { checkSiteMaintenance, type SiteMaintenanceStatus } from './lib/maintenance';
 import {
+  FULL_ADMIN_PERMISSIONS,
   UnauthorizedError,
   changePassword,
   createBill,
   createEquipment,
   createSubscription,
+  createUser,
   deleteBill,
   deleteEquipment,
   deleteSubscription,
+  deleteUser,
+  disableMfa,
   getAuthStatus,
   listBills,
   listEquipment,
   listSubscriptions,
+  listUsers,
   login,
   logout,
   requestMfaSetup,
   setupPassword,
+  skipMfaSetup,
   triggerLineNotify,
   updateBill,
   updateEquipment,
   updateSubscription,
+  updateUser,
   verifyMfaChallenge,
   verifyMfaSetup,
 } from './lib/api';
@@ -42,6 +50,7 @@ import type {
   EquipmentInput,
   Subscription,
   SubscriptionInput,
+  UserPermissions,
 } from './types';
 
 const KNOWN_STATUS_CODES = new Set<HttpStatusCode>([400, 401, 403, 404, 500, 503]);
@@ -90,6 +99,7 @@ export function App() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -101,36 +111,41 @@ export function App() {
 
   const handleUnauthorized = useCallback((notice?: string) => {
     setAuthStatus((prev) =>
-      prev ? { ...prev, authenticated: false, mfaPending: false } : prev
+      prev ? { ...prev, authenticated: false, mfaPending: false, user: null } : prev
     );
     setEquipment([]);
     setSubscriptions([]);
     setBills([]);
     setSecurityModalOpen(false);
+    setUsersModalOpen(false);
     if (notice) setLockNotice(notice);
   }, []);
 
-  const loadAllData = useCallback(async () => {
-    setLoadingData(true);
-    try {
-      const [eqList, subList, billList] = await Promise.all([
-        listEquipment(),
-        listSubscriptions(),
-        listBills(),
-      ]);
-      setEquipment(eqList);
-      setSubscriptions(subList);
-      setBills(billList);
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        handleUnauthorized('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
-      } else {
-        console.error('Failed to load data:', err);
+  const loadAllData = useCallback(
+    async (perms?: UserPermissions) => {
+      const p = perms ?? FULL_ADMIN_PERMISSIONS;
+      setLoadingData(true);
+      try {
+        const [eqList, subList, billList] = await Promise.all([
+          p.viewEquipment ? listEquipment() : Promise.resolve([]),
+          p.viewSubscriptions ? listSubscriptions() : Promise.resolve([]),
+          p.viewBills ? listBills() : Promise.resolve([]),
+        ]);
+        setEquipment(eqList);
+        setSubscriptions(subList);
+        setBills(billList);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          handleUnauthorized('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+        } else {
+          console.error('Failed to load data:', err);
+        }
+      } finally {
+        setLoadingData(false);
       }
-    } finally {
-      setLoadingData(false);
-    }
-  }, [handleUnauthorized]);
+    },
+    [handleUnauthorized]
+  );
 
   const navigateHome = useCallback(() => {
     if (window.location.pathname !== '/') {
@@ -169,7 +184,7 @@ export function App() {
       setMaintenanceStatus(siteStatus);
       setAuthStatus(status);
       if (!siteStatus.maintenance && status.authenticated) {
-        await loadAllData();
+        await loadAllData(status.user?.permissions);
       }
     })();
 
@@ -189,19 +204,19 @@ export function App() {
 
   const handleCompleteAuth = useCallback(async () => {
     setLockNotice(null);
-    setAuthStatus((prev) =>
-      prev
-        ? {
-            ...prev,
-            authenticated: true,
-            needsPasswordSetup: false,
-            needsMfaSetup: false,
-            mfaPending: false,
-          }
-        : prev
-    );
-    await loadAllData();
-  }, [loadAllData]);
+    const refreshed = await getAuthStatus();
+    setAuthStatus(refreshed);
+    if (refreshed.authenticated) {
+      const perms = refreshed.user?.permissions;
+      if (perms) {
+        if (!perms.viewEquipment && activeSection === 'equipment') {
+          if (perms.viewSubscriptions) setActiveSection('subscriptions');
+          else if (perms.viewBills) setActiveSection('bills');
+        }
+      }
+      await loadAllData(perms);
+    }
+  }, [activeSection, loadAllData]);
 
   const handleSignOut = useCallback(
     async (reason: 'manual' | 'timeout' = 'manual') => {
@@ -241,7 +256,7 @@ export function App() {
     }
   };
 
-  const handleRequestMfaReset = async (currentPassword: string) => {
+  const handleRequestMfaReset = async (currentPassword?: string) => {
     try {
       return await requestMfaSetup(currentPassword);
     } catch (err) {
@@ -255,8 +270,30 @@ export function App() {
   const handleVerifyMfaReset = async (code: string) => {
     try {
       const res = await verifyMfaSetup(code);
-      showToast('รีเซ็ต MFA TOTP เรียบร้อยแล้ว');
+      setAuthStatus((prev) =>
+        prev && prev.user
+          ? { ...prev, user: { ...prev.user, totpEnabled: true } }
+          : prev
+      );
+      showToast('เปิดใช้งาน / อัปเดต MFA เรียบร้อยแล้ว');
       return res;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        handleUnauthorized('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+      }
+      throw err;
+    }
+  };
+
+  const handleDisableMfa = async (currentPassword: string) => {
+    try {
+      await disableMfa(currentPassword);
+      setAuthStatus((prev) =>
+        prev && prev.user
+          ? { ...prev, user: { ...prev.user, totpEnabled: false } }
+          : prev
+      );
+      showToast('ปิดการใช้งาน MFA เรียบร้อยแล้ว');
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         handleUnauthorized('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
@@ -448,6 +485,7 @@ export function App() {
         notice={lockNotice}
         onLogin={login}
         onSetupPassword={setupPassword}
+        onSkipMfa={skipMfaSetup}
         onRequestMfaSetup={() => requestMfaSetup()}
         onVerifyMfaSetup={verifyMfaSetup}
         onVerifyMfaChallenge={async (code, useBackup) => {
@@ -458,32 +496,65 @@ export function App() {
     );
   }
 
+  const currentUser = authStatus.user ?? null;
+  const perms: UserPermissions = currentUser?.permissions ?? FULL_ADMIN_PERMISSIONS;
+
+  const effectiveSection: AppSection | null =
+    activeSection === 'equipment' && perms.viewEquipment
+      ? 'equipment'
+      : activeSection === 'subscriptions' && perms.viewSubscriptions
+        ? 'subscriptions'
+        : activeSection === 'bills' && perms.viewBills
+          ? 'bills'
+          : perms.viewEquipment
+            ? 'equipment'
+            : perms.viewSubscriptions
+              ? 'subscriptions'
+              : perms.viewBills
+                ? 'bills'
+                : null;
+
   return (
     <div className="min-h-screen bg-[#121212] text-[#F5F5F7] flex flex-col">
       <Header
-        activeSection={activeSection}
+        activeSection={effectiveSection ?? activeSection}
         onSelectSection={setActiveSection}
         mode={authStatus.mode}
+        user={currentUser}
         equipmentCount={equipment.length}
         subscriptionCount={subscriptions.length}
         billCount={bills.length}
         onOpenSecurity={() => setSecurityModalOpen(true)}
+        onOpenUsers={() => setUsersModalOpen(true)}
         onSignOut={() => void handleSignOut('manual')}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 pt-4 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-8">
-        {activeSection === 'equipment' ? (
+        {effectiveSection === null ? (
+          <div className="py-16 px-4 text-center rounded-lg bg-[#1C1C1E] border border-[#2C2C2E] max-w-md mx-auto">
+            <p className="text-sm font-semibold text-[#F5F5F7]">ยังไม่ได้รับสิทธิ์เข้าดูหน้าข้อมูล</p>
+            <p className="text-xs text-[#98989D] mt-1.5">
+              กรุณาติดต่อผู้ดูแลระบบ (Admin) เพื่อเปิดสิทธิ์การเข้าดูหน้าอุปกรณ์, Subscription หรือบิลรายจ่าย
+            </p>
+          </div>
+        ) : effectiveSection === 'equipment' ? (
           <EquipmentSection
             items={equipment}
             loading={loadingData}
+            canCreate={perms.createData}
+            canEdit={perms.editData}
+            canDelete={perms.deleteData}
             onCreate={handleCreateEquipment}
             onUpdate={handleUpdateEquipment}
             onDelete={handleDeleteEquipment}
           />
-        ) : activeSection === 'subscriptions' ? (
+        ) : effectiveSection === 'subscriptions' ? (
           <SubscriptionSection
             items={subscriptions}
             loading={loadingData}
+            canCreate={perms.createData}
+            canEdit={perms.editData}
+            canDelete={perms.deleteData}
             onCreate={handleCreateSubscription}
             onUpdate={handleUpdateSubscription}
             onDelete={handleDeleteSubscription}
@@ -492,6 +563,9 @@ export function App() {
           <BillsSection
             items={bills}
             loading={loadingData}
+            canCreate={perms.createData}
+            canEdit={perms.editData}
+            canDelete={perms.deleteData}
             onCreate={handleCreateBill}
             onCreateMany={handleCreateManyBills}
             onUpdate={handleUpdateBill}
@@ -502,13 +576,42 @@ export function App() {
 
       <SecuritySettingsModal
         open={securityModalOpen}
+        user={currentUser}
         lineConfigured={Boolean(authStatus.lineConfigured)}
+        canTestLine={perms.testLineNotify}
         onClose={() => setSecurityModalOpen(false)}
         onChangePassword={handleChangePassword}
         onRequestMfaReset={handleRequestMfaReset}
         onVerifyMfaReset={handleVerifyMfaReset}
+        onDisableMfa={handleDisableMfa}
         onTriggerLineNotify={handleTriggerLineNotify}
       />
+
+      {currentUser && perms.manageUsersView && (
+        <UserManagementModal
+          open={usersModalOpen}
+          currentUser={currentUser}
+          onClose={() => setUsersModalOpen(false)}
+          onListUsers={listUsers}
+          onCreateUser={async (input) => {
+            const created = await createUser(input);
+            showToast(`สร้างผู้ใช้ @${created.username} เรียบร้อยแล้ว`);
+            return created;
+          }}
+          onUpdateUser={async (input) => {
+            const updated = await updateUser(input);
+            if (updated.id === currentUser.id) {
+              setAuthStatus((prev) => (prev ? { ...prev, user: updated } : prev));
+            }
+            showToast(`อัปเดตผู้ใช้ @${updated.username} เรียบร้อยแล้ว`);
+            return updated;
+          }}
+          onDeleteUser={async (id) => {
+            await deleteUser(id);
+            showToast('ลบผู้ใช้เรียบร้อยแล้ว');
+          }}
+        />
+      )}
 
       {toast && (
         <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center justify-center sm:justify-start gap-2 px-3.5 py-2.5 rounded-md bg-[#222225] border border-[#48484A] text-xs font-medium text-[#F5F5F7] shadow-xl animate-modal-panel">

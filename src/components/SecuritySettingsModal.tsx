@@ -11,16 +11,19 @@ import {
   Shield,
   Smartphone,
 } from 'lucide-react';
-import type { MfaSetupPayload } from '../types';
+import type { MfaSetupPayload, UserProfile } from '../types';
 import { Modal } from './Modal';
 
 interface SecuritySettingsModalProps {
   open: boolean;
+  user?: UserProfile | null;
   lineConfigured?: boolean;
+  canTestLine?: boolean;
   onClose: () => void;
   onChangePassword: (oldPassword: string, newPassword: string) => Promise<void>;
-  onRequestMfaReset: (currentPassword: string) => Promise<MfaSetupPayload>;
+  onRequestMfaReset: (currentPassword?: string) => Promise<MfaSetupPayload>;
   onVerifyMfaReset: (code: string) => Promise<{ backupCodes: string[] }>;
+  onDisableMfa?: (currentPassword: string) => Promise<void>;
   onTriggerLineNotify?: (mode: 'test' | 'summary') => Promise<{
     sent: boolean;
     totalCount: number;
@@ -30,15 +33,20 @@ interface SecuritySettingsModalProps {
 
 export function SecuritySettingsModal({
   open,
+  user,
   lineConfigured = false,
+  canTestLine = false,
   onClose,
   onChangePassword,
   onRequestMfaReset,
   onVerifyMfaReset,
+  onDisableMfa,
   onTriggerLineNotify,
 }: SecuritySettingsModalProps) {
   const [tab, setTab] = useState<'password' | 'mfa' | 'line'>('password');
   const [lineStatusMsg, setLineStatusMsg] = useState('');
+  const [mfaNotice, setMfaNotice] = useState('');
+  const mfaEnabled = Boolean(user?.totpEnabled);
 
   // Password tab state
   const [oldPassword, setOldPassword] = useState('');
@@ -68,6 +76,7 @@ export function SecuritySettingsModal({
     setNewBackupCodes([]);
     setError('');
     setLineStatusMsg('');
+    setMfaNotice('');
     setTab('password');
     onClose();
   };
@@ -126,17 +135,38 @@ export function SecuritySettingsModal({
   const handleRequestMfa = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!mfaCurrentPassword) {
+    setMfaNotice('');
+    if (mfaEnabled && !mfaCurrentPassword) {
       setError('กรุณากรอกรหัสผ่านปัจจุบันเพื่อยืนยันตัวตน');
       return;
     }
     setSubmitting(true);
     try {
-      const payload = await onRequestMfaReset(mfaCurrentPassword);
+      const payload = await onRequestMfaReset(mfaEnabled ? mfaCurrentPassword : undefined);
       setMfaSetup(payload);
       setMfaCurrentPassword('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ไม่สามารถสร้างรหัส MFA ใหม่ได้');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDisableMfaNow = async () => {
+    if (!onDisableMfa) return;
+    setError('');
+    setMfaNotice('');
+    if (!mfaCurrentPassword) {
+      setError('กรุณากรอกรหัสผ่านปัจจุบันเพื่อปิดการใช้งาน MFA');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onDisableMfa(mfaCurrentPassword);
+      setMfaCurrentPassword('');
+      setMfaNotice('ปิดการใช้งาน MFA เรียบร้อยแล้ว');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถปิด MFA ได้');
     } finally {
       setSubmitting(false);
     }
@@ -182,13 +212,21 @@ export function SecuritySettingsModal({
     <Modal
       open={open}
       onClose={resetAndClose}
-      title="ตั้งค่าระบบ & ความปลอดภัย"
-      subtitle="จัดการรหัสผ่าน, MFA TOTP และแจ้งเตือน LINE Bot"
+      title="ตั้งค่าบัญชี & ความปลอดภัย"
+      subtitle={
+        user
+          ? `${user.displayName} (@${user.username}) · ${user.role === 'admin' ? 'Admin' : 'User'}`
+          : 'จัดการรหัสผ่านและ MFA TOTP'
+      }
       maxWidthClass="max-w-md"
     >
       <div className="p-5 space-y-4">
         {/* Tabs */}
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#121212] border border-[#2C2C2E]">
+        <div
+          className={`grid gap-1 p-1 rounded-md bg-[#121212] border border-[#2C2C2E] ${
+            canTestLine ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
+        >
           <button
             type="button"
             onClick={() => {
@@ -221,22 +259,24 @@ export function SecuritySettingsModal({
             <Smartphone className="w-3.5 h-3.5" />
             <span>MFA</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('line');
-              setError('');
-              setLineStatusMsg('');
-            }}
-            className={`h-9 sm:h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-              tab === 'line'
-                ? 'bg-[#1E3A8A] text-[#F5F5F7] border border-blue-400/30'
-                : 'text-[#8E8E93] hover:text-[#F5F5F7]'
-            }`}
-          >
-            <Bell className="w-3.5 h-3.5" />
-            <span>LINE</span>
-          </button>
+          {canTestLine && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab('line');
+                setError('');
+                setLineStatusMsg('');
+              }}
+              className={`h-9 sm:h-8 rounded-sm text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                tab === 'line'
+                  ? 'bg-[#1E3A8A] text-[#F5F5F7] border border-blue-400/30'
+                  : 'text-[#8E8E93] hover:text-[#F5F5F7]'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5" />
+              <span>LINE</span>
+            </button>
+          )}
         </div>
 
         {/* Tab 1: Change Password */}
@@ -432,23 +472,46 @@ export function SecuritySettingsModal({
               </form>
             ) : (
               <form onSubmit={handleRequestMfa} className="space-y-4">
+                <div className="p-3 rounded-md bg-[#121212] border border-[#2C2C2E] flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#F5F5F7]">สถานะ MFA ปัจจุบัน</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-sm text-[11px] font-medium border ${
+                      mfaEnabled
+                        ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                        : 'bg-amber-500/12 text-amber-300 border-amber-500/25'
+                    }`}
+                  >
+                    {mfaEnabled ? 'เปิดใช้งานอยู่' : 'ยังไม่ได้ตั้งค่า'}
+                  </span>
+                </div>
+
                 <p className="text-xs text-[#8E8E93] leading-relaxed">
-                  การรีเซ็ต MFA จะสร้าง Secret Key และรหัสกู้คืนฉุกเฉินชุดใหม่ (รหัสเก่าจะถูกยกเลิกเมื่อยืนยันสำเร็จ)
+                  {mfaEnabled
+                    ? 'หากต้องการเปลี่ยนเครื่อง Authenticator หรือปิด MFA กรุณายืนยันรหัสผ่านปัจจุบันด้านล่าง'
+                    : 'เปิดใช้งาน MFA (Google Authenticator / 1Password / Authy) เพื่อเพิ่มความปลอดภัยให้บัญชีของคุณ'}
                 </p>
 
-                <div>
-                  <label className="block text-xs font-medium text-[#A1A1A6] mb-1.5">
-                    ยืนยันรหัสผ่านปัจจุบัน
-                  </label>
-                  <input
-                    type="password"
-                    value={mfaCurrentPassword}
-                    onChange={(e) => setMfaCurrentPassword(e.target.value)}
-                    autoComplete="current-password"
-                    placeholder="กรอกรหัสผ่านปัจจุบัน"
-                    className="w-full h-9 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-[#48484A] focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366]"
-                  />
-                </div>
+                {mfaEnabled && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#A1A1A6] mb-1.5">
+                      ยืนยันรหัสผ่านปัจจุบัน
+                    </label>
+                    <input
+                      type="password"
+                      value={mfaCurrentPassword}
+                      onChange={(e) => setMfaCurrentPassword(e.target.value)}
+                      autoComplete="current-password"
+                      placeholder="กรอกรหัสผ่านปัจจุบัน"
+                      className="w-full h-9 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-[#48484A] focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366]"
+                    />
+                  </div>
+                )}
+
+                {mfaNotice && (
+                  <div className="px-3 py-2 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-xs text-emerald-300">
+                    {mfaNotice}
+                  </div>
+                )}
 
                 {error && (
                   <div className="px-3 py-2 rounded-md bg-rose-500/10 border border-rose-500/25 text-xs text-rose-400">
@@ -456,7 +519,17 @@ export function SecuritySettingsModal({
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#2C2C2E]">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#2C2C2E]">
+                  {mfaEnabled && onDisableMfa && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleDisableMfaNow()}
+                      className="h-9 px-3 rounded-md bg-rose-500/12 border border-rose-500/30 hover:bg-rose-500/20 text-xs font-medium text-rose-300 cursor-pointer mr-auto disabled:opacity-50"
+                    >
+                      ปิด MFA
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={resetAndClose}
@@ -470,7 +543,13 @@ export function SecuritySettingsModal({
                     className="h-9 px-4 rounded-md bg-[#1E3A8A] text-[#F5F5F7] hover:bg-[#2547A8] border border-blue-400/30 disabled:opacity-60 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>{submitting ? 'กำลังสร้าง...' : 'สร้าง QR Code ใหม่'}</span>
+                    <span>
+                      {submitting
+                        ? 'กำลังสร้าง...'
+                        : mfaEnabled
+                          ? 'สร้าง QR Code ใหม่'
+                          : 'เปิดตั้งค่า MFA'}
+                    </span>
                   </button>
                 </div>
               </form>
@@ -478,7 +557,7 @@ export function SecuritySettingsModal({
           </div>
         )}
         {/* Tab 3: LINE Push Notifications */}
-        {tab === 'line' && (
+        {tab === 'line' && canTestLine && (
           <div className="space-y-4">
             <div className="p-3.5 rounded-md bg-[#121212] border border-[#2C2C2E] space-y-2">
               <div className="flex items-center justify-between gap-2">

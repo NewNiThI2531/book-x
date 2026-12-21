@@ -99,14 +99,66 @@ export interface Bill {
 
 export type BillInput = Omit<Bill, 'id' | 'createdAt' | 'updatedAt'>;
 
+export type UserRole = 'admin' | 'user';
+
+export interface UserPermissions {
+  viewEquipment: boolean;
+  viewSubscriptions: boolean;
+  viewBills: boolean;
+  createData: boolean;
+  editData: boolean;
+  deleteData: boolean;
+  manageUsersView: boolean;
+  manageUsersCreate: boolean;
+  manageUsersEdit: boolean;
+  manageUsersDelete: boolean;
+  testLineNotify: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  isEnabled: boolean;
+  totpEnabled: boolean;
+  permissions: UserPermissions;
+}
+
+export interface ManagedUser extends UserProfile {
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateUserInput {
+  username: string;
+  displayName: string;
+  password: string;
+  role: UserRole;
+  isEnabled: boolean;
+  permissions: UserPermissions;
+}
+
+export interface UpdateUserInput {
+  id: string;
+  displayName?: string;
+  role?: UserRole;
+  isEnabled?: boolean;
+  permissions?: UserPermissions;
+  newPassword?: string;
+  resetMfa?: boolean;
+}
+
 export interface AuthStatus {
   mode: AppMode;
   authenticated: boolean;
   needsPasswordSetup: boolean;
   needsMfaSetup: boolean;
   mfaPending: boolean;
+  mfaOptionalPrompt?: boolean;
   cloudinaryConfigured: boolean;
   lineConfigured?: boolean;
+  user?: UserProfile | null;
 }
 
 export interface MfaSetupPayload {

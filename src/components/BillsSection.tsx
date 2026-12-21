@@ -46,6 +46,9 @@ import { LoadingState } from './LoadingState';
 interface BillsSectionProps {
   items: Bill[];
   loading: boolean;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onCreate: (input: BillInput) => Promise<void>;
   onCreateMany: (inputs: BillInput[]) => Promise<void>;
   onUpdate: (id: string, input: BillInput) => Promise<void>;
@@ -69,6 +72,9 @@ const PERSON_DOT_COLORS: Record<BillPerson, string> = {
 export function BillsSection({
   items,
   loading,
+  canCreate = true,
+  canEdit = true,
+  canDelete = true,
   onCreate,
   onCreateMany,
   onUpdate,
@@ -471,18 +477,21 @@ export function BillsSection({
             <Download className="w-3.5 h-3.5" />
             <span>ส่งออก CSV</span>
           </button>
-          <button
-            type="button"
-            onClick={() => openQuickAdd()}
-            className="hidden md:inline-flex h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>เพิ่มบิล</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={() => openQuickAdd()}
+              className="hidden md:inline-flex h-9 px-3.5 rounded-md bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/30 shadow-sm shadow-black/40 text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>เพิ่มบิล</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Easy-Reach Quick Add Bar */}
+      {canCreate && (
       <div className="px-3 py-2.5 rounded-lg bg-[#1C1C1E] border border-[#2C2C2E]">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           <button
@@ -522,6 +531,7 @@ export function BillsSection({
           </button>
         </div>
       </div>
+      )}
 
       {/* Per-Provider Statement Summary & Post-Cutoff Split */}
       {!loading && (
@@ -530,6 +540,7 @@ export function BillsSection({
           selectedMonth={selectedMonth}
           activeProvider={providerFilter}
           activeCutoff={cutoffFilter}
+          canEdit={canEdit}
           onSelectProvider={(prov, nextCutoff) => {
             setProviderFilter(prov);
             if (nextCutoff === 'post_cutoff') {
@@ -1395,15 +1406,17 @@ export function BillsSection({
       )}
 
       {/* Floating Easy-Reach Add Button (positioned above Bottom Tab Bar on iPhone) */}
-      <button
-        type="button"
-        onClick={() => openQuickAdd()}
-        className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 md:right-6 z-40 h-11 px-4 rounded-full bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/40 shadow-xl shadow-black/50 inline-flex items-center gap-2 text-xs font-semibold transition-transform active:scale-95 cursor-pointer"
-        aria-label="เพิ่มบิล / รายจ่ายใหม่"
-      >
-        <Plus className="w-4 h-4" />
-        <span>เพิ่มบิล</span>
-      </button>
+      {canCreate && (
+        <button
+          type="button"
+          onClick={() => openQuickAdd()}
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 md:right-6 z-40 h-11 px-4 rounded-full bg-[#1E3A8A] hover:bg-[#2547A8] text-[#F5F5F7] border border-blue-400/40 shadow-xl shadow-black/50 inline-flex items-center gap-2 text-xs font-semibold transition-transform active:scale-95 cursor-pointer"
+          aria-label="เพิ่มบิล / รายจ่ายใหม่"
+        >
+          <Plus className="w-4 h-4" />
+          <span>เพิ่มบิล</span>
+        </button>
+      )}
 
       {/* Add / Edit Modal */}
       <BillFormModal
@@ -1418,7 +1431,7 @@ export function BillsSection({
         }}
         onSubmit={handleFormSubmit}
         onSubmitMany={onCreateMany}
-        onDelete={onDelete}
+        onDelete={canDelete ? onDelete : undefined}
       />
       {/* Installment Plan Modal */}
       <InstallmentFormModal

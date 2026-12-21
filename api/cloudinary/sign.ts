@@ -1,13 +1,17 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { requireAuth } from '../_lib/auth.js';
+import { requireUserAuth } from '../_lib/auth.js';
 
-export default function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
-  if (!requireAuth(req, res)) return;
+  const user = await requireUserAuth(req, res);
+  if (!user) return;
+  if (!user.permissions.createData && !user.permissions.editData) {
+    return res.status(403).json({ error: 'คุณไม่มีสิทธิ์อัปโหลดรูปภาพ (Forbidden)' });
+  }
 
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
   const apiKey = process.env.CLOUDINARY_API_KEY?.trim();

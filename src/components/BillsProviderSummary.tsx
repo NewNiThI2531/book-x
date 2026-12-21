@@ -17,6 +17,7 @@ interface BillsProviderSummaryProps {
   selectedMonth: string;
   activeProvider: string;
   activeCutoff: 'ทั้งหมด' | 'in_cycle' | 'post_cutoff';
+  canEdit?: boolean;
   onSelectProvider: (provider: string, cutoff?: 'ทั้งหมด' | 'in_cycle' | 'post_cutoff') => void;
   onMarkProviderPaid: (provider: string, billsToPay: Bill[]) => Promise<void>;
 }
@@ -43,6 +44,7 @@ export function BillsProviderSummary({
   selectedMonth,
   activeProvider,
   activeCutoff,
+  canEdit = true,
   onSelectProvider,
   onMarkProviderPaid,
 }: BillsProviderSummaryProps) {
@@ -202,8 +204,8 @@ export function BillsProviderSummary({
         </div>
       </div>
 
-      {/* Per-Provider Cards (5 per row on Desktop) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
+      {/* Per-Provider Cards (Horizontal Swipe Carousel on Mobile < sm, 5 per row on Desktop) */}
+      <div className="flex overflow-x-auto snap-x snap-mandatory gap-2.5 pb-1 -mx-1 px-1 no-scrollbar sm:mx-0 sm:px-0 sm:pb-0 sm:grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-2">
         {buckets.map((b) => {
           const isSelected = activeProvider === b.provider;
           const displayDueDate =
@@ -249,7 +251,7 @@ export function BillsProviderSummary({
                   );
                 }
               }}
-              className={`rounded-lg p-2.5 border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
+              className={`min-w-[235px] sm:min-w-0 snap-start shrink-0 sm:shrink rounded-lg p-2.5 border transition-all cursor-pointer flex flex-col justify-between gap-2 ${
                 isSelected
                   ? 'bg-emerald-500/[0.08] border-emerald-400/70 ring-1 ring-emerald-400/35'
                   : overdue
@@ -329,7 +331,7 @@ export function BillsProviderSummary({
 
               {/* Bottom Actions: Mark All Unpaid Child Bills Paid + Post-Cutoff Strip */}
               <div className="space-y-1.5">
-                {b.unpaidInCycleBills.length > 0 && (
+                {canEdit && b.unpaidInCycleBills.length > 0 && (
                   isConfirming ? (
                     <div
                       onClick={(e) => e.stopPropagation()}
