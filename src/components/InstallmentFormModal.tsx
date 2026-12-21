@@ -227,7 +227,7 @@ export function InstallmentFormModal({
       title="สร้างแผนผ่อนจ่ายรายเดือน (อัตโนมัติ)"
       maxWidthClass="max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
         {/* 1. Provider Picker */}
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-[#A1A1A6]">

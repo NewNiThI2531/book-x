@@ -8,7 +8,7 @@ export const SESSION_COOKIE_NAME = 'bookx_session';
 export const MFA_PENDING_COOKIE_NAME = 'bookx_mfa_pending';
 export const MFA_SETUP_COOKIE_NAME = 'bookx_mfa_setup';
 
-export const DEFAULT_ADMIN_USERNAME = 'Administartor';
+export const DEFAULT_ADMIN_USERNAME = 'Administrator';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 const PENDING_TTL_SECONDS = 60 * 10; // 10 minutes
@@ -469,7 +469,17 @@ export async function ensureUsersMigrated(): Promise<void> {
   const sql = getSql();
   const existingUsers = await sql`SELECT COUNT(*)::int AS cnt FROM users`;
   const count = Number(existingUsers[0]?.cnt ?? 0);
-  if (count > 0) return;
+  if (count > 0) {
+    // Fix earlier typo if admin-primary was seeded as 'Administartor'
+    await sql`
+      UPDATE users
+      SET username = ${DEFAULT_ADMIN_USERNAME},
+          display_name = CASE WHEN display_name = 'Administartor' THEN ${DEFAULT_ADMIN_USERNAME} ELSE display_name END,
+          updated_at = NOW()
+      WHERE id = 'admin-primary' AND username = 'Administartor'
+    `;
+    return;
+  }
 
   // Migrate legacy app_auth ('primary') -> users ('Administartor')
   const legacy = await sql`

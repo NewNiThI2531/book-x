@@ -101,8 +101,8 @@ export const DEFAULT_USER_PERMISSIONS: UserPermissions = {
 
 const DEMO_ADMIN_USER: UserProfile = {
   id: 'demo-admin',
-  username: 'Administartor',
-  displayName: 'Administartor (Demo)',
+  username: 'Administrator',
+  displayName: 'Administrator (Demo)',
   role: 'admin',
   isEnabled: true,
   totpEnabled: false,
@@ -144,7 +144,7 @@ export async function getAuthStatus(): Promise<AuthStatus> {
 
 export async function setupPassword(
   password: string,
-  username = 'Administartor'
+  username = 'Administrator'
 ): Promise<{ needsMfaSetup: boolean }> {
   if (currentMode === 'demo') {
     return demoSetupPassword(password);

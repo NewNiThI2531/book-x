@@ -59,7 +59,7 @@ export function LockScreen({
     return 'password';
   });
 
-  const [username, setUsername] = useState(needsPasswordSetup ? 'Administartor' : '');
+  const [username, setUsername] = useState(needsPasswordSetup ? 'Administrator' : '');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -110,7 +110,7 @@ export function LockScreen({
       }
       setSubmitting(true);
       try {
-        const res = await onSetupPassword(password, username.trim() || 'Administartor');
+        const res = await onSetupPassword(password, username.trim() || 'Administrator');
         setPassword('');
         setConfirmPassword('');
         setStage(res.needsMfaSetup ? 'mfa_optional_prompt' : 'mfa_challenge');
@@ -133,7 +133,7 @@ export function LockScreen({
 
     setSubmitting(true);
     try {
-      const res = await onLogin(username.trim() || 'Administartor', password);
+      const res = await onLogin(username.trim() || 'Administrator', password);
       setPassword('');
       setStage(res.needsMfaSetup ? 'mfa_optional_prompt' : 'mfa_challenge');
     } catch (err) {
@@ -304,7 +304,7 @@ export function LockScreen({
                   onChange={(e) => setUsername(e.target.value)}
                   autoFocus
                   autoComplete="username"
-                  placeholder="Administartor"
+                  placeholder="Administrator"
                   className="w-full h-10 px-3 rounded-md bg-[#121212] border border-[#2C2C2E] focus:border-[#48484A] focus:outline-none text-sm text-[#F5F5F7] placeholder:text-[#636366]"
                 />
               </div>

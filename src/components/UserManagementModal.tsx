@@ -303,7 +303,7 @@ export function UserManagementModal({
       maxWidthClass="max-w-2xl"
     >
       {view === 'list' ? (
-        <div className="space-y-4">
+        <div className="p-5 sm:p-6 space-y-4">
           {/* Top Action Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[#98989D]">
@@ -502,7 +502,7 @@ export function UserManagementModal({
         </div>
       ) : (
         /* Create / Edit User Form */
-        <form onSubmit={handleSubmitForm} className="space-y-4">
+        <form onSubmit={handleSubmitForm} className="p-5 sm:p-6 space-y-4">
           <button
             type="button"
             onClick={() => {
