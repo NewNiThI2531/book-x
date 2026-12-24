@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CalendarClock, Check, CheckCircle2, CreditCard, X } from 'lucide-react';
+import { BILL_PERSON_STYLES } from '../constants';
 import {
   CREDIT_CARD_PRESETS,
   computeCardCycle,
@@ -10,13 +11,14 @@ import {
   isBillAfterCutoff,
   isBillVisibleInMonth,
 } from '../lib/format';
-import type { Bill } from '../types';
+import type { Bill, BillPerson } from '../types';
 
 interface BillsProviderSummaryProps {
   allItems: Bill[];
   selectedMonth: string;
   activeProvider: string;
   activeCutoff: 'ทั้งหมด' | 'in_cycle' | 'post_cutoff';
+  personFilter?: 'ทั้งหมด' | BillPerson;
   canEdit?: boolean;
   onSelectProvider: (provider: string, cutoff?: 'ทั้งหมด' | 'in_cycle' | 'post_cutoff') => void;
   onMarkProviderPaid: (provider: string, billsToPay: Bill[]) => Promise<void>;
@@ -44,6 +46,7 @@ export function BillsProviderSummary({
   selectedMonth,
   activeProvider,
   activeCutoff,
+  personFilter = 'ทั้งหมด',
   canEdit = true,
   onSelectProvider,
   onMarkProviderPaid,
@@ -86,9 +89,19 @@ export function BillsProviderSummary({
   for (const bill of allItems) {
     if (!isBillVisibleInMonth(bill, selectedMonth)) continue;
 
+    const matchingSplits =
+      personFilter === 'ทั้งหมด'
+        ? bill.splits
+        : bill.splits.filter((sp) => sp.person === personFilter);
+
+    if (personFilter !== 'ทั้งหมด' && matchingSplits.length === 0) continue;
+
     const provider = bill.provider?.trim() || 'ไม่ระบุผู้ให้บริการ';
     const bucket = ensureBucket(provider);
-    const amount = Number(bill.totalAmount) || 0;
+    const amount =
+      personFilter === 'ทั้งหมด'
+        ? Number(bill.totalAmount) || 0
+        : matchingSplits.reduce((sum, sp) => sum + (Number(sp.amount) || 0), 0);
     const afterCutoff = isBillAfterCutoff(bill, selectedMonth);
 
     if (afterCutoff) {
@@ -115,7 +128,7 @@ export function BillsProviderSummary({
       ) {
         bucket.earliestAnyDueDate = bill.dueDate;
       }
-      for (const sp of bill.splits) {
+      for (const sp of matchingSplits) {
         if (sp.person !== 'ตัวเอง' && !sp.settled) {
           bucket.pendingOthers += Number(sp.amount) || 0;
         }
@@ -169,10 +182,19 @@ export function BillsProviderSummary({
             <CreditCard className="w-3.5 h-3.5 text-blue-300" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-xs font-semibold text-[#F5F5F7] truncate">
-              สรุปยอดรอบตัดบิลตามผู้ให้บริการ
-              {selectedMonth !== 'ทั้งหมด' ? ` · ${formatThaiMonth(selectedMonth)}` : ''}
-            </h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h2 className="text-xs font-semibold text-[#F5F5F7] truncate">
+                สรุปยอดรอบตัดบิลตามผู้ให้บริการ
+                {selectedMonth !== 'ทั้งหมด' ? ` · ${formatThaiMonth(selectedMonth)}` : ''}
+              </h2>
+              {personFilter !== 'ทั้งหมด' && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-sm text-[10px] font-medium border shrink-0 ${BILL_PERSON_STYLES[personFilter]}`}
+                >
+                  เฉพาะ: {personFilter}
+                </span>
+              )}
+            </div>
             <p className="text-[11px] text-[#8E8E93]">
               แยกยอดในรอบตัดบิลกับยอดหลังตัดรอบชัดเจน · แตะการ์ดเพื่อกรองรายการ
             </p>

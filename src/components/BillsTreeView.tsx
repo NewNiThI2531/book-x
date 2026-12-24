@@ -64,22 +64,39 @@ export function BillsTreeView({
   const [grouping, setGrouping] = useState<TreeGrouping>('by_bill');
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
 
+  const getBillDisplayAmount = (bill: Bill) => {
+    if (personFilter === 'ทั้งหมด') return Number(bill.totalAmount) || 0;
+    return bill.splits
+      .filter((sp) => sp.person === personFilter)
+      .reduce((sum, sp) => sum + (Number(sp.amount) || 0), 0);
+  };
+
   const totalAmount = useMemo(
-    () => bills.reduce((sum, b) => sum + (Number(b.totalAmount) || 0), 0),
-    [bills]
+    () =>
+      bills.reduce((sum, b) => {
+        if (personFilter === 'ทั้งหมด') return sum + (Number(b.totalAmount) || 0);
+        return (
+          sum +
+          b.splits
+            .filter((sp) => sp.person === personFilter)
+            .reduce((s, sp) => s + (Number(sp.amount) || 0), 0)
+        );
+      }, 0),
+    [bills, personFilter]
   );
 
   const totalPendingOthers = useMemo(() => {
     let sum = 0;
     for (const bill of bills) {
       for (const sp of bill.splits) {
+        if (personFilter !== 'ทั้งหมด' && sp.person !== personFilter) continue;
         if (sp.person !== 'ตัวเอง' && !sp.settled) {
           sum += Number(sp.amount) || 0;
         }
       }
     }
     return sum;
-  }, [bills]);
+  }, [bills, personFilter]);
 
   const personBranches = useMemo(() => {
     const map = new Map<
@@ -190,9 +207,10 @@ export function BillsTreeView({
           <div>
             <p className="text-xs font-semibold text-[#F5F5F7]">
               สรุปรอบบิล · {monthLabel}
+              {personFilter !== 'ทั้งหมด' ? ` · เฉพาะ ${personFilter}` : ''}
             </p>
             <p className="text-[11px] text-[#98989D] mt-0.5">
-              {bills.length} บิล · ยอดรวม{' '}
+              {bills.length} บิล · {personFilter !== 'ทั้งหมด' ? `ยอดของ${personFilter}` : 'ยอดรวม'}{' '}
               <strong className="text-emerald-300 tabular-nums">{formatBaht(totalAmount)}</strong>
               {totalPendingOthers > 0 && (
                 <span>
@@ -296,9 +314,16 @@ export function BillsTreeView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                        <span className="text-sm font-semibold text-[#F5F5F7] tabular-nums">
-                          {formatBaht(bill.totalAmount)}
-                        </span>
+                        <div className="text-right">
+                          <span className="text-sm font-semibold text-[#F5F5F7] tabular-nums">
+                            {formatBaht(getBillDisplayAmount(bill))}
+                          </span>
+                          {personFilter !== 'ทั้งหมด' && bill.splits.length > visibleSplits.length && (
+                            <p className="text-[10px] text-[#6E6E73] tabular-nums">
+                              จากบิลรวม {formatBaht(bill.totalAmount)}
+                            </p>
+                          )}
+                        </div>
 
                         <div className="relative inline-flex items-center">
                           <select

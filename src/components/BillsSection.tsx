@@ -69,6 +69,13 @@ const PERSON_DOT_COLORS: Record<BillPerson, string> = {
   อื่นๆ: 'bg-slate-500',
 };
 
+function getBillAmountForPerson(bill: Bill, personFilter: 'ทั้งหมด' | BillPerson): number {
+  if (personFilter === 'ทั้งหมด') return Number(bill.totalAmount) || 0;
+  return bill.splits
+    .filter((sp) => sp.person === personFilter)
+    .reduce((sum, sp) => sum + (Number(sp.amount) || 0), 0);
+}
+
 export function BillsSection({
   items,
   loading,
@@ -162,21 +169,30 @@ export function BillsSection({
     };
 
     for (const bill of monthItems) {
-      const amount = Number(bill.totalAmount) || 0;
-      if (isBillAfterCutoff(bill, selectedMonth)) {
+      const afterCutoff = isBillAfterCutoff(bill, selectedMonth);
+
+      if (!afterCutoff) {
+        for (const sp of bill.splits) {
+          const bucket = byPerson[sp.person] ?? byPerson['อื่นๆ'];
+          bucket.total += Number(sp.amount) || 0;
+          if (!sp.settled) {
+            bucket.pending += Number(sp.amount) || 0;
+          }
+        }
+      }
+
+      const matchesPerson =
+        personFilter === 'ทั้งหมด' || bill.splits.some((sp) => sp.person === personFilter);
+      if (!matchesPerson) continue;
+
+      const amount = getBillAmountForPerson(bill, personFilter);
+      if (afterCutoff) {
         postCutoffTotal += amount;
         postCutoffCount += 1;
         continue;
       }
       inCycleTotal += amount;
       inCycleCount += 1;
-      for (const sp of bill.splits) {
-        const bucket = byPerson[sp.person] ?? byPerson['อื่นๆ'];
-        bucket.total += Number(sp.amount) || 0;
-        if (!sp.settled) {
-          bucket.pending += Number(sp.amount) || 0;
-        }
-      }
     }
 
     return {
@@ -186,7 +202,7 @@ export function BillsSection({
       postCutoffCount,
       byPerson,
     };
-  }, [monthItems, selectedMonth]);
+  }, [monthItems, selectedMonth, personFilter]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -222,7 +238,7 @@ export function BillsSection({
     let inCycle = 0;
     let postCutoff = 0;
     for (const b of filteredItems) {
-      const amt = Number(b.totalAmount) || 0;
+      const amt = getBillAmountForPerson(b, personFilter);
       if (isBillAfterCutoff(b, selectedMonth)) {
         postCutoff += amt;
       } else {
@@ -230,7 +246,7 @@ export function BillsSection({
       }
     }
     return { inCycle, postCutoff, all: inCycle + postCutoff };
-  }, [filteredItems, selectedMonth]);
+  }, [filteredItems, selectedMonth, personFilter]);
 
   const hasActiveFilters =
     Boolean(search.trim()) ||
@@ -330,6 +346,12 @@ export function BillsSection({
     for (const b of billsInSelectedMonth) {
       if (cutoffFilter === 'in_cycle' && isBillAfterCutoff(b, selectedMonth)) continue;
       if (cutoffFilter === 'post_cutoff' && !isBillAfterCutoff(b, selectedMonth)) continue;
+      if (
+        personFilter !== 'ทั้งหมด' &&
+        !b.splits.some((sp) => sp.person === personFilter)
+      ) {
+        continue;
+      }
       const label = shortName(b.provider);
       if (b.status === 'รอจ่าย') {
         unpaidCount += 1;
@@ -349,9 +371,11 @@ export function BillsSection({
       unpaidCount,
       paidCount,
     };
-  }, [billsInSelectedMonth, cutoffFilter, selectedMonth]);
+  }, [billsInSelectedMonth, cutoffFilter, selectedMonth, personFilter]);
 
   const handleExportCsv = () => {
+    const amountHeader =
+      personFilter === 'ทั้งหมด' ? 'ยอดรวม (บาท)' : `ยอดของ${personFilter} (บาท)`;
     const headers = [
       'รอบบิล',
       'ช่วงรอบตัดบิล',
@@ -361,30 +385,37 @@ export function BillsSection({
       'วันตัดรอบบิล',
       'จ่ายไม่เกินวันที่',
       'สถานะบิล',
-      'ยอดรวม (บาท)',
+      amountHeader,
       'รายละเอียดการหารรายคน',
       'หมายเหตุ',
     ];
-    const rows = filteredItems.map((b) => [
-      b.billingMonth,
-      isBillAfterCutoff(b, selectedMonth) ? 'หลังตัดรอบ (ยกไปรอบหน้า)' : 'ในรอบตัดบิล',
-      b.title,
-      b.provider,
-      b.cycleStartDate,
-      b.statementDate,
-      b.dueDate,
-      b.status,
-      b.totalAmount,
-      b.splits
-        .map(
-          (s) =>
-            `${s.person}: ${s.amount} (${s.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}${s.note ? ` - ${s.note}` : ''})`
-        )
-        .join(' | '),
-      stripPostCutoffTag(b.notes),
-    ]);
+    const rows = filteredItems.map((b) => {
+      const scopedSplits =
+        personFilter === 'ทั้งหมด'
+          ? b.splits
+          : b.splits.filter((s) => s.person === personFilter);
+      return [
+        b.billingMonth,
+        isBillAfterCutoff(b, selectedMonth) ? 'หลังตัดรอบ (ยกไปรอบหน้า)' : 'ในรอบตัดบิล',
+        b.title,
+        b.provider,
+        b.cycleStartDate,
+        b.statementDate,
+        b.dueDate,
+        b.status,
+        getBillAmountForPerson(b, personFilter),
+        scopedSplits
+          .map(
+            (s) =>
+              `${s.person}: ${s.amount} (${s.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}${s.note ? ` - ${s.note}` : ''})`
+          )
+          .join(' | '),
+        stripPostCutoffTag(b.notes),
+      ];
+    });
     const suffix = selectedMonth === 'ทั้งหมด' ? 'all' : selectedMonth;
-    downloadCsv(`bookx-bills-${suffix}.csv`, headers, rows);
+    const personSuffix = personFilter === 'ทั้งหมด' ? '' : `-${personFilter}`;
+    downloadCsv(`bookx-bills-${suffix}${personSuffix}.csv`, headers, rows);
   };
 
   const handleFormSubmit = async (input: BillInput, editingId?: string) => {
@@ -438,7 +469,10 @@ export function BillsSection({
             </h1>
           </div>
           <p className="text-xs sm:text-sm text-[#98989D]">
-            ในรอบนี้{' '}
+            ในรอบนี้
+            {personFilter !== 'ทั้งหมด' && (
+              <span className="ml-1 text-emerald-300 font-medium">(เฉพาะ {personFilter})</span>
+            )}{' '}
             <strong className="text-[#F5F5F7] font-semibold">{summary.inCycleCount}</strong> รายการ ·{' '}
             <strong className="text-emerald-300 font-semibold tabular-nums">
               {formatBaht(summary.total)}
@@ -540,6 +574,7 @@ export function BillsSection({
           selectedMonth={selectedMonth}
           activeProvider={providerFilter}
           activeCutoff={cutoffFilter}
+          personFilter={personFilter}
           canEdit={canEdit}
           onSelectProvider={(prov, nextCutoff) => {
             setProviderFilter(prov);
@@ -985,9 +1020,16 @@ export function BillsSection({
                           )}
                         </div>
                       </div>
-                      <span className="text-sm font-semibold text-[#F5F5F7] tabular-nums shrink-0">
-                        {formatBaht(bill.totalAmount)}
-                      </span>
+                      <div className="text-right shrink-0">
+                        <span className="text-sm font-semibold text-[#F5F5F7] tabular-nums">
+                          {formatBaht(getBillAmountForPerson(bill, personFilter))}
+                        </span>
+                        {personFilter !== 'ทั้งหมด' && bill.splits.length > visibleSplits.length && (
+                          <p className="text-[10px] text-[#6E6E73] tabular-nums">
+                            จากบิลรวม {formatBaht(bill.totalAmount)}
+                          </p>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -1106,7 +1148,11 @@ export function BillsSection({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-[#222225] border border-[#2C2C2E] text-xs font-medium">
-              <span className="text-[#98989D]">รวมบิลที่แสดง ({filteredItems.length} รายการ)</span>
+              <span className="text-[#98989D]">
+                {personFilter === 'ทั้งหมด'
+                  ? `รวมบิลที่แสดง (${filteredItems.length} รายการ)`
+                  : `รวมเฉพาะ ${personFilter} (${filteredItems.length} รายการ)`}
+              </span>
               <div className="flex flex-wrap items-center gap-2 tabular-nums">
                 {filteredTotals.postCutoff > 0 && filteredTotals.inCycle > 0 ? (
                   <>
@@ -1144,13 +1190,15 @@ export function BillsSection({
                   </th>
                   <th className="py-2.5 px-3.5 w-32 border-r border-[#2A2A2D]">จ่ายไม่เกิน</th>
                   <th className="py-2.5 px-3.5 border-r border-[#2A2A2D]">
-                    แบ่งจ่ายรายคน (คลิกสถานะเพื่อสลับโอนคืน)
+                    {personFilter === 'ทั้งหมด'
+                      ? 'แบ่งจ่ายรายคน'
+                      : `แบ่งจ่ายรายคน (${personFilter})`}
                   </th>
                   <th className="py-2.5 px-3.5 w-32 text-center border-r border-[#2A2A2D]">
                     สถานะบิล
                   </th>
-                  <th className="py-2.5 px-3.5 w-28 text-right border-r border-[#2A2A2D]">
-                    ยอดรวม
+                  <th className="py-2.5 px-3.5 w-32 text-right border-r border-[#2A2A2D]">
+                    {personFilter === 'ทั้งหมด' ? 'ยอดรวม' : `ยอดของ${personFilter}`}
                   </th>
                   <th className="py-2.5 px-3 w-14 text-center">แก้</th>
                 </tr>
@@ -1346,7 +1394,12 @@ export function BillsSection({
                       </td>
 
                       <td className="py-3 px-3.5 text-right font-semibold text-[#F5F5F7] tabular-nums whitespace-nowrap border-r border-[#2A2A2D]/60">
-                        {formatBaht(bill.totalAmount)}
+                        <div>{formatBaht(getBillAmountForPerson(bill, personFilter))}</div>
+                        {personFilter !== 'ทั้งหมด' && bill.splits.length > visibleSplits.length && (
+                          <div className="text-[10px] font-normal text-[#6E6E73] mt-0.5">
+                            จากบิลรวม {formatBaht(bill.totalAmount)}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-2.5 px-3 text-center">
@@ -1372,7 +1425,10 @@ export function BillsSection({
                   <td colSpan={6} className="py-2.5 px-3.5 text-right text-[#98989D]">
                     {filteredTotals.postCutoff > 0 && filteredTotals.inCycle > 0 ? (
                       <span>
-                        รวมที่แสดง ({filteredItems.length} รายการ) ·{' '}
+                        {personFilter === 'ทั้งหมด'
+                          ? `รวมที่แสดง (${filteredItems.length} รายการ)`
+                          : `รวมเฉพาะ ${personFilter} (${filteredItems.length} รายการ)`}{' '}
+                        ·{' '}
                         <strong className="text-emerald-300 tabular-nums">
                           ในรอบ {formatBaht(filteredTotals.inCycle)}
                         </strong>
@@ -1382,7 +1438,11 @@ export function BillsSection({
                         </strong>
                       </span>
                     ) : (
-                      <span>รวมบิลที่แสดง ({filteredItems.length} รายการ)</span>
+                      <span>
+                        {personFilter === 'ทั้งหมด'
+                          ? `รวมบิลที่แสดง (${filteredItems.length} รายการ)`
+                          : `รวมเฉพาะ ${personFilter} (${filteredItems.length} รายการ)`}
+                      </span>
                     )}
                   </td>
                   <td
