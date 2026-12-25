@@ -22,6 +22,7 @@ import {
   equipmentNeedsAttention,
   formatBaht,
   getWarrantySummary,
+  localDateStamp,
 } from '../lib/format';
 import type {
   Equipment,
@@ -189,10 +190,10 @@ export function EquipmentSection({
       item.warrantyExpiry,
       item.price,
       item.location,
-      item.tags.join('; '),
+      (item.tags ?? []).join('; '),
       item.notes,
     ]);
-    const dateStamp = new Date().toISOString().slice(0, 10);
+    const dateStamp = localDateStamp();
     downloadCsv(`bookx-equipment-${dateStamp}.csv`, headers, rows);
   };
 

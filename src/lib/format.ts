@@ -1,11 +1,24 @@
 import type { Equipment, Subscription } from '../types';
 
+export function roundSatang(amount: number): number {
+  if (!Number.isFinite(amount)) return 0;
+  return Math.round(amount * 100) / 100;
+}
+
 export function formatBaht(amount: number, showDecimals = false): string {
-  const safe = Number.isFinite(amount) ? amount : 0;
-  return `฿${safe.toLocaleString('th-TH', {
-    minimumFractionDigits: showDecimals ? 2 : 0,
+  const safe = Number.isFinite(amount) ? roundSatang(amount) : 0;
+  const sign = safe < 0 ? '-' : '';
+  const abs = Math.abs(safe);
+  const hasCents = Math.abs(abs - Math.round(abs)) > 1e-6;
+  return `${sign}฿${abs.toLocaleString('th-TH', {
+    minimumFractionDigits: showDecimals || hasCents ? 2 : 0,
     maximumFractionDigits: 2,
   })}`;
+}
+
+export function localDateStamp(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function formatThaiDate(isoDate: string): string {
@@ -113,14 +126,16 @@ export function computeCardCycle(
   const year = match ? Number(match[1]) : now.getFullYear();
   const monthIdx = match ? Number(match[2]) - 1 : now.getMonth();
 
-  const prevStatement = new Date(year, monthIdx - 1, preset.statementDay);
+  const prevMaxDay = new Date(year, monthIdx, 0).getDate();
+  const prevStatement = new Date(year, monthIdx - 1, Math.min(preset.statementDay, prevMaxDay));
   prevStatement.setDate(prevStatement.getDate() + 1);
   const cycleStartDate = `${prevStatement.getFullYear()}-${String(prevStatement.getMonth() + 1).padStart(2, '0')}-${String(prevStatement.getDate()).padStart(2, '0')}`;
 
   const statementDate = toIsoDate(year, monthIdx, preset.statementDay);
   let dueDate: string;
   if (typeof preset.dueDaysAfterStatement === 'number') {
-    const st = new Date(year, monthIdx, preset.statementDay);
+    const currMaxDay = new Date(year, monthIdx + 1, 0).getDate();
+    const st = new Date(year, monthIdx, Math.min(preset.statementDay, currMaxDay));
     st.setDate(st.getDate() + preset.dueDaysAfterStatement);
     dueDate = `${st.getFullYear()}-${String(st.getMonth() + 1).padStart(2, '0')}-${String(st.getDate()).padStart(2, '0')}`;
   } else {
@@ -263,9 +278,9 @@ export function daysUntil(isoDate: string): number | null {
   const target = parseLocalDate(isoDate);
   if (!target) return null;
   const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const diffMs = target.getTime() - today.getTime();
-  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+  const targetUtc = Date.UTC(target.getFullYear(), target.getMonth(), target.getDate());
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((targetUtc - todayUtc) / (1000 * 60 * 60 * 24));
 }
 
 export interface WarrantySummary {
@@ -313,15 +328,35 @@ export function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
   return `https://${trimmed}`;
 }
 
-function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+export function sanitizeSafeHref(raw: string | undefined | null): string | null {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return null;
+  try {
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
   }
-  return str;
+}
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(roundSatang(value)) : '';
+  }
+  const raw = String(value);
+  // Neutralize CSV / Excel formula injection (=, +, -, @, tab, CR)
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
 }
 
 export function downloadCsv(filename: string, headers: string[], rows: unknown[][]): void {

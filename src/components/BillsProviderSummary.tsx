@@ -165,9 +165,11 @@ export function BillsProviderSummary({
   const handleConfirmPay = async (bucket: ProviderBucket) => {
     if (payingProvider || bucket.unpaidInCycleBills.length === 0) return;
     setPayingProvider(bucket.provider);
+    setConfirmProvider(null);
     try {
       await onMarkProviderPaid(bucket.provider, bucket.unpaidInCycleBills);
-      setConfirmProvider(null);
+    } catch (err) {
+      console.error('Failed to mark provider bills paid:', err);
     } finally {
       setPayingProvider(null);
     }
@@ -351,9 +353,9 @@ export function BillsProviderSummary({
                 </div>
               </div>
 
-              {/* Bottom Actions: Mark All Unpaid Child Bills Paid + Post-Cutoff Strip */}
+              {/* Bottom Actions: Mark All Unpaid Child Bills Paid (only in all-person mode) + Post-Cutoff Strip */}
               <div className="space-y-1.5">
-                {canEdit && b.unpaidInCycleBills.length > 0 && (
+                {canEdit && personFilter === 'ทั้งหมด' && b.unpaidInCycleBills.length > 0 && (
                   isConfirming ? (
                     <div
                       onClick={(e) => e.stopPropagation()}
@@ -363,7 +365,7 @@ export function BillsProviderSummary({
                         type="button"
                         disabled={isPaying}
                         onClick={() => void handleConfirmPay(b)}
-                        className="flex-1 h-7 px-2 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-[10px] font-semibold text-emerald-200 inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                        className="flex-1 h-9 sm:h-7 px-2 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-[11px] sm:text-[10px] font-semibold text-emerald-200 inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <Check className="w-3 h-3 shrink-0" />
                         <span className="truncate">
@@ -376,10 +378,10 @@ export function BillsProviderSummary({
                         type="button"
                         disabled={isPaying}
                         onClick={() => setConfirmProvider(null)}
-                        className="h-7 w-7 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] text-[#98989D] hover:text-[#F5F5F7] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                        className="h-9 w-9 sm:h-7 sm:w-7 rounded-md bg-[#1C1C1E] border border-[#2C2C2E] hover:border-[#48484A] text-[#98989D] hover:text-[#F5F5F7] inline-flex items-center justify-center shrink-0 cursor-pointer"
                         aria-label="ยกเลิก"
                       >
-                        <X className="w-3 h-3" />
+                        <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                       </button>
                     </div>
                   ) : (
@@ -390,7 +392,7 @@ export function BillsProviderSummary({
                         e.stopPropagation();
                         setConfirmProvider(b.provider);
                       }}
-                      className={`w-full h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${
+                      className={`w-full h-9 sm:h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:opacity-50 ${
                         overdue || dueUrgent
                           ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/45 text-emerald-200'
                           : 'bg-[#1C1C1E] hover:bg-emerald-500/12 border-[#2C2C2E] hover:border-emerald-400/40 text-[#D1D1D6] hover:text-emerald-200'

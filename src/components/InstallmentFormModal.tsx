@@ -80,21 +80,34 @@ export function InstallmentFormModal({
         remainingCount: totalMonths - startInst + 1,
         ratePct,
         principalPerMonth: 0,
+        lastPrincipal: 0,
         interestPerMonth: 0,
         monthlyPayment: 0,
+        lastMonthlyPayment: 0,
         totalInterest: 0,
         grandTotal: 0,
         remainingTotal: 0,
       };
     }
 
-    const principalPerMonth = Math.round((principal / totalMonths) * 100) / 100;
-    const interestPerMonth = Math.round(principal * (ratePct / 100) * 100) / 100;
-    const monthlyPayment = Math.round((principalPerMonth + interestPerMonth) * 100) / 100;
-    const totalInterest = Math.round(interestPerMonth * totalMonths * 100) / 100;
-    const grandTotal = Math.round((principal + totalInterest) * 100) / 100;
+    // Exact integer satang calculation so sum of all installments === grandTotal with zero drift
+    const principalSatang = Math.round(principal * 100);
+    const basePrincipalSatang = Math.floor(principalSatang / totalMonths);
+    const remainderSatang = principalSatang - basePrincipalSatang * totalMonths;
+    const lastPrincipalSatang = basePrincipalSatang + remainderSatang;
+
+    const interestPerMonthSatang = Math.round(principalSatang * (ratePct / 100));
+    const principalPerMonth = basePrincipalSatang / 100;
+    const lastPrincipal = lastPrincipalSatang / 100;
+    const interestPerMonth = interestPerMonthSatang / 100;
+    const monthlyPayment = (basePrincipalSatang + interestPerMonthSatang) / 100;
+    const lastMonthlyPayment = (lastPrincipalSatang + interestPerMonthSatang) / 100;
+    const totalInterest = (interestPerMonthSatang * totalMonths) / 100;
+    const grandTotal = (principalSatang + interestPerMonthSatang * totalMonths) / 100;
     const remainingCount = totalMonths - startInst + 1;
-    const remainingTotal = Math.round(monthlyPayment * remainingCount * 100) / 100;
+    const remainingTotalSatang =
+      (basePrincipalSatang + interestPerMonthSatang) * remainingCount + remainderSatang;
+    const remainingTotal = remainingTotalSatang / 100;
 
     return {
       valid: true,
@@ -104,8 +117,10 @@ export function InstallmentFormModal({
       remainingCount,
       ratePct,
       principalPerMonth,
+      lastPrincipal,
       interestPerMonth,
       monthlyPayment,
+      lastMonthlyPayment,
       totalInterest,
       grandTotal,
       remainingTotal,
@@ -134,11 +149,13 @@ export function InstallmentFormModal({
         const day = Math.max(1, Math.min(28, Math.floor(Number(customDueDayStr) || 1)));
         dueDate = `${ym}-${String(day).padStart(2, '0')}`;
       }
+      const instNo = calc.startInst + i;
+      const isFinalInst = instNo === calc.totalMonths;
       rows.push({
-        installmentNo: calc.startInst + i,
+        installmentNo: instNo,
         billingMonth: ym,
         dueDate,
-        amount: calc.monthlyPayment,
+        amount: isFinalInst ? calc.lastMonthlyPayment : calc.monthlyPayment,
       });
     }
     return rows;
@@ -182,9 +199,12 @@ export function InstallmentFormModal({
         dueDate = `${ym}-${String(day).padStart(2, '0')}`;
       }
 
+      const isFinalInst = instNo === calc.totalMonths;
+      const thisPrincipal = isFinalInst ? calc.lastPrincipal : calc.principalPerMonth;
+      const thisPayment = isFinalInst ? calc.lastMonthlyPayment : calc.monthlyPayment;
       const interestDetail =
         calc.ratePct > 0
-          ? `ต้น ${formatBaht(calc.principalPerMonth, true)} + ดอก ${formatBaht(calc.interestPerMonth, true)} (${calc.ratePct}%/ด.)`
+          ? `ต้น ${formatBaht(thisPrincipal, true)} + ดอก ${formatBaht(calc.interestPerMonth, true)} (${calc.ratePct}%/ด. Flat)`
           : 'ผ่อน 0%';
 
       payloads.push({
@@ -194,13 +214,13 @@ export function InstallmentFormModal({
         cycleStartDate,
         statementDate,
         dueDate,
-        totalAmount: calc.monthlyPayment,
+        totalAmount: thisPayment,
         status: 'รอจ่าย',
         splits: [
           {
             id: crypto.randomUUID(),
             person,
-            amount: calc.monthlyPayment,
+            amount: thisPayment,
             note: `งวด ${instNo}/${calc.totalMonths} · ${interestDetail}`,
             settled: false,
           },

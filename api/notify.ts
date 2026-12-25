@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ensureSchema, getSql, isDatabaseConfigured } from './_lib/db.js';
 import { requireUserAuth } from './_lib/auth.js';
@@ -780,14 +781,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let isTest = false;
   if (req.method === 'GET') {
     const cronSecret = process.env.CRON_SECRET?.trim();
-    if (!cronSecret && process.env.VERCEL === '1') {
+    if (!cronSecret) {
       return res.status(500).json({ error: 'CRON_SECRET is not configured' });
     }
-    if (cronSecret) {
-      const authHeader = req.headers.authorization || '';
-      if (authHeader !== `Bearer ${cronSecret}`) {
-        return res.status(401).json({ error: 'Unauthorized Cron Request' });
-      }
+    const authHeader = String(req.headers.authorization || '');
+    const expected = `Bearer ${cronSecret}`;
+    const actualDigest = crypto.createHash('sha256').update(authHeader, 'utf8').digest();
+    const expectedDigest = crypto.createHash('sha256').update(expected, 'utf8').digest();
+    if (!crypto.timingSafeEqual(actualDigest, expectedDigest)) {
+      return res.status(401).json({ error: 'Unauthorized Cron Request' });
     }
   } else {
     if (!(await requireUserAuth(req, res, 'testLineNotify'))) return;
@@ -811,8 +813,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
     }
 
-    const host = req.headers.host ? `https://${req.headers.host}` : 'https://book-x-omega.vercel.app';
-    const appUrl = host.includes('localhost') ? 'https://book-x-omega.vercel.app' : host;
+    const appUrl = process.env.APP_URL?.trim() || 'https://book-x-omega.vercel.app';
 
     const messages: Record<string, unknown>[] = [];
     if (totalCount === 0) {

@@ -463,7 +463,7 @@ export function UserManagementModal({
                           {canEdit && (
                             <ToggleSwitch
                               checked={u.isEnabled}
-                              disabled={isBusy}
+                              disabled={Boolean(busyId) || isSelf}
                               onChange={() => void handleQuickToggleEnabled(u)}
                               ariaLabel={`เปิดหรือปิดใช้งาน ${u.username}`}
                             />

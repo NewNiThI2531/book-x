@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ensureSchema, getSql, isDatabaseConfigured } from '../_lib/db.js';
 import { requireUserAuth } from '../_lib/auth.js';
+import {
+  sanitizeDateString,
+  sanitizeNonNegativeNumber,
+  sanitizeText,
+  sanitizeYearMonth,
+} from '../_lib/validation.js';
 
 interface RawSplit {
   id?: unknown;
@@ -13,11 +19,11 @@ interface RawSplit {
 
 function sanitizeSplits(input: unknown) {
   if (!Array.isArray(input)) return [];
-  return input.map((entry: RawSplit) => ({
-    id: entry?.id ? String(entry.id) : crypto.randomUUID(),
-    person: String(entry?.person ?? 'ตัวเอง').trim(),
-    amount: Number.isFinite(Number(entry?.amount)) ? Number(entry?.amount) : 0,
-    note: String(entry?.note ?? '').trim(),
+  return input.slice(0, 100).map((entry: RawSplit) => ({
+    id: entry?.id ? String(entry.id).slice(0, 64) : crypto.randomUUID(),
+    person: sanitizeText(entry?.person ?? 'ตัวเอง', 40) || 'ตัวเอง',
+    amount: sanitizeNonNegativeNumber(entry?.amount),
+    note: sanitizeText(entry?.note, 300),
     settled: Boolean(entry?.settled),
   }));
 }
@@ -62,24 +68,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (req.method === 'POST') {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const title = String(body.title ?? '').trim();
+      const title = sanitizeText(body.title, 200);
       if (!title) {
         return res.status(400).json({ error: 'กรุณาระบุชื่อบิล / รายการ' });
       }
 
       const id = crypto.randomUUID();
-      const provider = String(body.provider ?? '').trim();
-      const billingMonth = String(body.billingMonth ?? '').trim();
-      const cycleStartDate = body.cycleStartDate ? String(body.cycleStartDate).trim() : null;
-      const statementDate = body.statementDate ? String(body.statementDate).trim() : null;
-      const dueDate = body.dueDate ? String(body.dueDate).trim() : null;
+      const provider = sanitizeText(body.provider, 120);
+      const billingMonth = sanitizeYearMonth(body.billingMonth);
+      const cycleStartDate = sanitizeDateString(body.cycleStartDate);
+      const statementDate = sanitizeDateString(body.statementDate);
+      const dueDate = sanitizeDateString(body.dueDate);
       const splits = sanitizeSplits(body.splits);
-      const splitsSum = splits.reduce((acc, s) => acc + s.amount, 0);
-      const rawTotal = Number(body.totalAmount);
-      const totalAmount =
-        Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : splitsSum;
-      const status = String(body.status ?? 'รอจ่าย').trim();
-      const notes = String(body.notes ?? '').trim();
+      const splitsSum = Math.round(splits.reduce((acc, s) => acc + s.amount, 0) * 100) / 100;
+      const rawTotal = sanitizeNonNegativeNumber(body.totalAmount);
+      const totalAmount = rawTotal > 0 ? rawTotal : splitsSum;
+      const status = sanitizeText(body.status ?? 'รอจ่าย', 40) || 'รอจ่าย';
+      const notes = sanitizeText(body.notes, 5000);
 
       const rows = await sql`
         INSERT INTO bills (

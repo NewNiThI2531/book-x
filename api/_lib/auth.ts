@@ -97,6 +97,7 @@ export interface DbUser {
   totpEnabled: boolean;
   backupCodes: string[];
   permissions: UserPermissions;
+  sessionVersion: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -128,6 +129,7 @@ function rowToDbUser(r: Record<string, unknown>): DbUser {
     totpEnabled: Boolean(r.totp_enabled),
     backupCodes: Array.isArray(r.backup_codes) ? r.backup_codes.map(String) : [],
     permissions: normalizePermissions(r.permissions, role),
+    sessionVersion: Number.isFinite(Number(r.session_version)) ? Number(r.session_version) : 1,
     createdAt: r.created_at ? new Date(String(r.created_at)).toISOString() : new Date().toISOString(),
     updatedAt: r.updated_at ? new Date(String(r.updated_at)).toISOString() : new Date().toISOString(),
   };
@@ -149,6 +151,7 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  if (password.length > 128) return false;
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
@@ -160,6 +163,11 @@ export async function verifyPassword(password: string, storedHash: string): Prom
   if (expectedBuf.length !== actualBuf.length) return false;
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
+
+// Constant-time dummy scrypt hash to prevent username enumeration via login latency
+const DUMMY_SALT = '00112233445566778899aabbccddeeff';
+const DUMMY_HASH_HEX = '00'.repeat(SCRYPT_KEYLEN);
+export const DUMMY_PASSWORD_HASH = `${DUMMY_SALT}:${DUMMY_HASH_HEX}`;
 
 function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET?.trim();
@@ -296,6 +304,7 @@ export async function consumeBackupCode(
 interface SignedTokenPayload {
   sub: string; // userId (or legacy 'owner')
   stage: 'full' | 'mfa_pending' | 'mfa_setup';
+  ver?: number;
   secretEnc?: string;
   iat: number;
   exp: number;
@@ -305,7 +314,7 @@ function signToken(
   userId: string,
   stage: SignedTokenPayload['stage'],
   ttlSeconds: number,
-  extra?: { secretEnc?: string }
+  extra?: { secretEnc?: string; ver?: number }
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SignedTokenPayload = {
@@ -365,7 +374,11 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
     const key = part.slice(0, idx).trim();
     const val = part.slice(idx + 1).trim();
     if (key) {
-      result[key] = decodeURIComponent(val);
+      try {
+        result[key] = decodeURIComponent(val);
+      } catch {
+        result[key] = val;
+      }
     }
   }
   return result;
@@ -411,9 +424,15 @@ function appendSetCookie(res: VercelResponse, cookieStr: string): void {
 export function setFullSessionCookie(
   req: VercelRequest,
   res: VercelResponse,
-  userId: string
+  userId: string,
+  sessionVersion?: number
 ): void {
-  const token = signToken(userId, 'full', SESSION_TTL_SECONDS);
+  const token = signToken(
+    userId,
+    'full',
+    SESSION_TTL_SECONDS,
+    sessionVersion !== undefined ? { ver: sessionVersion } : undefined
+  );
   appendSetCookie(res, buildCookieString(req, SESSION_COOKIE_NAME, token, SESSION_TTL_SECONDS));
   appendSetCookie(res, buildCookieString(req, MFA_PENDING_COOKIE_NAME, '', 0));
   appendSetCookie(res, buildCookieString(req, MFA_SETUP_COOKIE_NAME, '', 0));
@@ -464,82 +483,97 @@ export function readPendingSetupPayload(req: VercelRequest): { userId: string; s
 
 // --- User Store & Auto-Migration from Legacy app_auth ---
 
+let usersMigratedReady = false;
+let usersMigrationPromise: Promise<void> | null = null;
+
 export async function ensureUsersMigrated(): Promise<void> {
-  await ensureSchema();
-  const sql = getSql();
-  const existingUsers = await sql`SELECT COUNT(*)::int AS cnt FROM users`;
-  const count = Number(existingUsers[0]?.cnt ?? 0);
-  if (count > 0) {
-    // Fix earlier typo if admin-primary was seeded as 'Administartor'
-    await sql`
-      UPDATE users
-      SET username = ${DEFAULT_ADMIN_USERNAME},
-          display_name = CASE WHEN display_name = 'Administartor' THEN ${DEFAULT_ADMIN_USERNAME} ELSE display_name END,
-          updated_at = NOW()
-      WHERE id = 'admin-primary' AND username = 'Administartor'
-    `;
-    return;
-  }
+  if (usersMigratedReady) return;
+  if (usersMigrationPromise) return usersMigrationPromise;
 
-  // Migrate legacy app_auth ('primary') -> users ('Administartor')
-  const legacy = await sql`
-    SELECT password_hash, totp_secret_enc, totp_enabled, backup_codes
-    FROM app_auth
-    WHERE id = 'primary'
-    LIMIT 1
-  `;
+  usersMigrationPromise = (async () => {
+    await ensureSchema();
+    const sql = getSql();
+    const existingUsers = await sql`SELECT COUNT(*)::int AS cnt FROM users`;
+    const count = Number(existingUsers[0]?.cnt ?? 0);
+    if (count > 0) {
+      // Fix earlier typo once on cold start if admin-primary was seeded as 'Administartor'
+      await sql`
+        UPDATE users
+        SET username = ${DEFAULT_ADMIN_USERNAME},
+            display_name = CASE WHEN display_name = 'Administartor' THEN ${DEFAULT_ADMIN_USERNAME} ELSE display_name END,
+            updated_at = NOW()
+        WHERE id = 'admin-primary' AND username = 'Administartor'
+      `;
+      usersMigratedReady = true;
+      return;
+    }
 
-  if (legacy.length > 0 && typeof legacy[0].password_hash === 'string') {
-    const r = legacy[0];
-    await sql`
-      INSERT INTO users (
-        id, username, display_name, role, password_hash, is_enabled,
-        totp_secret_enc, totp_enabled, backup_codes, permissions, created_at, updated_at
-      )
-      VALUES (
-        'admin-primary',
-        ${DEFAULT_ADMIN_USERNAME},
-        ${DEFAULT_ADMIN_USERNAME},
-        'admin',
-        ${String(r.password_hash)},
-        TRUE,
-        ${r.totp_secret_enc ? String(r.totp_secret_enc) : null},
-        ${Boolean(r.totp_enabled)},
-        ${JSON.stringify(Array.isArray(r.backup_codes) ? r.backup_codes : [])}::jsonb,
-        ${JSON.stringify(ADMIN_PERMISSIONS)}::jsonb,
-        NOW(),
-        NOW()
-      )
-      ON CONFLICT (id) DO NOTHING
+    // Migrate legacy app_auth ('primary') -> users ('Administrator')
+    const legacy = await sql`
+      SELECT password_hash, totp_secret_enc, totp_enabled, backup_codes
+      FROM app_auth
+      WHERE id = 'primary'
+      LIMIT 1
     `;
-    return;
-  }
 
-  // Fallback: seed from INITIAL_APP_PASSWORD if configured
-  const initialPassword = process.env.INITIAL_APP_PASSWORD?.trim();
-  if (initialPassword && initialPassword.length >= 8) {
-    const hash = await hashPassword(initialPassword);
-    await sql`
-      INSERT INTO users (
-        id, username, display_name, role, password_hash, is_enabled,
-        totp_enabled, backup_codes, permissions, created_at, updated_at
-      )
-      VALUES (
-        'admin-primary',
-        ${DEFAULT_ADMIN_USERNAME},
-        ${DEFAULT_ADMIN_USERNAME},
-        'admin',
-        ${hash},
-        TRUE,
-        FALSE,
-        '[]'::jsonb,
-        ${JSON.stringify(ADMIN_PERMISSIONS)}::jsonb,
-        NOW(),
-        NOW()
-      )
-      ON CONFLICT (id) DO NOTHING
-    `;
-  }
+    if (legacy.length > 0 && typeof legacy[0].password_hash === 'string') {
+      const r = legacy[0];
+      await sql`
+        INSERT INTO users (
+          id, username, display_name, role, password_hash, is_enabled,
+          totp_secret_enc, totp_enabled, backup_codes, permissions, created_at, updated_at
+        )
+        VALUES (
+          'admin-primary',
+          ${DEFAULT_ADMIN_USERNAME},
+          ${DEFAULT_ADMIN_USERNAME},
+          'admin',
+          ${String(r.password_hash)},
+          TRUE,
+          ${r.totp_secret_enc ? String(r.totp_secret_enc) : null},
+          ${Boolean(r.totp_enabled)},
+          ${JSON.stringify(Array.isArray(r.backup_codes) ? r.backup_codes : [])}::jsonb,
+          ${JSON.stringify(ADMIN_PERMISSIONS)}::jsonb,
+          NOW(),
+          NOW()
+        )
+        ON CONFLICT (id) DO NOTHING
+      `;
+      usersMigratedReady = true;
+      return;
+    }
+
+    // Fallback: seed from INITIAL_APP_PASSWORD if configured
+    const initialPassword = process.env.INITIAL_APP_PASSWORD?.trim();
+    if (initialPassword && initialPassword.length >= 8) {
+      const hash = await hashPassword(initialPassword);
+      await sql`
+        INSERT INTO users (
+          id, username, display_name, role, password_hash, is_enabled,
+          totp_enabled, backup_codes, permissions, created_at, updated_at
+        )
+        VALUES (
+          'admin-primary',
+          ${DEFAULT_ADMIN_USERNAME},
+          ${DEFAULT_ADMIN_USERNAME},
+          'admin',
+          ${hash},
+          TRUE,
+          FALSE,
+          '[]'::jsonb,
+          ${JSON.stringify(ADMIN_PERMISSIONS)}::jsonb,
+          NOW(),
+          NOW()
+        )
+        ON CONFLICT (id) DO NOTHING
+      `;
+      usersMigratedReady = true;
+    }
+  })().finally(() => {
+    usersMigrationPromise = null;
+  });
+
+  return usersMigrationPromise;
 }
 
 export async function hasAnyUsers(): Promise<boolean> {
@@ -573,6 +607,9 @@ export async function getSessionUser(req: VercelRequest): Promise<DbUser | null>
   if (!payload) return null;
   const user = await findUserById(payload.sub);
   if (!user || !user.isEnabled) return null;
+  if (typeof payload.ver === 'number' && payload.ver !== user.sessionVersion) {
+    return null;
+  }
   return user;
 }
 
@@ -589,6 +626,7 @@ export async function requireUserAuth(
   res: VercelResponse,
   requiredPermission?: PermissionKey
 ): Promise<DbUser | null> {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const payload = readSessionToken(req);
   if (!payload) {
     res.status(401).json({ error: 'กรุณาเข้าสู่ระบบก่อนดำเนินการ (Unauthorized)' });
@@ -596,9 +634,9 @@ export async function requireUserAuth(
   }
 
   const user = await findUserById(payload.sub);
-  if (!user) {
+  if (!user || (typeof payload.ver === 'number' && payload.ver !== user.sessionVersion)) {
     clearAllAuthCookies(req, res);
-    res.status(401).json({ error: 'ไม่พบบัญชีผู้ใช้ในระบบ กรุณาเข้าสู่ระบบใหม่' });
+    res.status(401).json({ error: 'เซสชันหมดอายุหรือถูกยกเลิก กรุณาเข้าสู่ระบบใหม่' });
     return null;
   }
 

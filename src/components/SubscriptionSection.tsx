@@ -21,6 +21,7 @@ import {
   downloadCsv,
   formatBaht,
   formatThaiDate,
+  localDateStamp,
   subscriptionDueSoon,
 } from '../lib/format';
 import type {
@@ -145,8 +146,10 @@ export function SubscriptionSection({
 
   const filteredMonthlyTotal = useMemo(() => {
     return filteredItems.reduce((sum, sub) => {
-      if (sub.billingCycle === 'รายเดือน') return sum + sub.price;
-      if (sub.billingCycle === 'รายปี') return sum + sub.price / 12;
+      if (sub.status !== 'ต่ออายุอยู่') return sum;
+      const price = Number(sub.price) || 0;
+      if (sub.billingCycle === 'รายเดือน') return sum + price;
+      if (sub.billingCycle === 'รายปี') return sum + price / 12;
       return sum;
     }, 0);
   }, [filteredItems]);
@@ -183,7 +186,7 @@ export function SubscriptionSection({
       item.manageUrl,
       item.notes,
     ]);
-    const dateStamp = new Date().toISOString().slice(0, 10);
+    const dateStamp = localDateStamp();
     downloadCsv(`bookx-subscriptions-${dateStamp}.csv`, headers, rows);
   };
 
@@ -203,13 +206,27 @@ export function SubscriptionSection({
       return <span className="text-xs text-[#6E6E73]">—</span>;
     }
     const days = daysUntil(item.nextBillingDate);
+    const isOverdue = item.status === 'ต่ออายุอยู่' && days !== null && days < 0;
     const isUrgent = item.status === 'ต่ออายุอยู่' && days !== null && days >= 0 && days <= 7;
 
     return (
       <div className="flex items-center gap-1.5 whitespace-nowrap">
-        <span className={`text-xs ${isUrgent ? 'text-amber-300 font-medium' : 'text-[#D1D1D6]'}`}>
+        <span
+          className={`text-xs ${
+            isOverdue
+              ? 'text-rose-300 font-medium'
+              : isUrgent
+                ? 'text-amber-300 font-medium'
+                : 'text-[#D1D1D6]'
+          }`}
+        >
           {formatThaiDate(item.nextBillingDate)}
         </span>
+        {isOverdue && days !== null && (
+          <span className="px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-rose-500/15 text-rose-200 border border-rose-400/30">
+            เลย {Math.abs(days)} วัน
+          </span>
+        )}
         {isUrgent && days !== null && (
           <span className="px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-amber-500/15 text-amber-200 border border-amber-400/30">
             {days === 0 ? 'วันนี้' : `${days} วัน`}

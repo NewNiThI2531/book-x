@@ -1,6 +1,12 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ensureSchema, getSql, isDatabaseConfigured } from '../_lib/db.js';
 import { requireUserAuth } from '../_lib/auth.js';
+import {
+  sanitizeDateString,
+  sanitizeNonNegativeNumber,
+  sanitizeText,
+  sanitizeUrl,
+} from '../_lib/validation.js';
 
 function mapEquipmentRow(row: Record<string, unknown>) {
   return {
@@ -28,7 +34,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(503).json({ error: 'Database not configured (Demo Mode)' });
   }
 
-  const requiredPerm = req.method === 'DELETE' ? 'deleteData' : 'editData';
+  if (req.method !== 'GET' && req.method !== 'PUT' && req.method !== 'DELETE') {
+    return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const requiredPerm =
+    req.method === 'GET' ? 'viewEquipment' : req.method === 'DELETE' ? 'deleteData' : 'editData';
   if (!(await requireUserAuth(req, res, requiredPerm))) return;
 
   const id = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
@@ -50,25 +61,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (req.method === 'PUT') {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const name = String(body.name ?? '').trim();
+      const name = sanitizeText(body.name, 200);
       if (!name) {
         return res.status(400).json({ error: 'กรุณาระบุชื่ออุปกรณ์' });
       }
 
-      const brand = String(body.brand ?? '').trim();
-      const category = String(body.category ?? 'อื่นๆ').trim();
-      const ownerType = String(body.ownerType ?? 'ของตัวเอง').trim();
-      const status = String(body.status ?? 'ใช้งานอยู่').trim();
-      const serialNumber = String(body.serialNumber ?? '').trim();
-      const purchaseDate = body.purchaseDate ? String(body.purchaseDate).trim() : null;
-      const warrantyExpiry = body.warrantyExpiry ? String(body.warrantyExpiry).trim() : null;
-      const price = Number.isFinite(Number(body.price)) ? Number(body.price) : 0;
-      const location = String(body.location ?? '').trim();
+      const imageCheck = sanitizeUrl(body.imageUrl, { allowDataImage: true });
+      if (!imageCheck.valid) {
+        return res.status(400).json({ error: imageCheck.error });
+      }
+
+      const brand = sanitizeText(body.brand, 120);
+      const category = sanitizeText(body.category ?? 'อื่นๆ', 80) || 'อื่นๆ';
+      const ownerType = sanitizeText(body.ownerType ?? 'ของตัวเอง', 60) || 'ของตัวเอง';
+      const status = sanitizeText(body.status ?? 'ใช้งานอยู่', 60) || 'ใช้งานอยู่';
+      const serialNumber = sanitizeText(body.serialNumber, 120);
+      const purchaseDate = sanitizeDateString(body.purchaseDate);
+      const warrantyExpiry = sanitizeDateString(body.warrantyExpiry);
+      const price = sanitizeNonNegativeNumber(body.price);
+      const location = sanitizeText(body.location, 200);
       const tags = Array.isArray(body.tags)
-        ? body.tags.map((t) => String(t).trim()).filter(Boolean)
+        ? body.tags.slice(0, 30).map((t) => sanitizeText(t, 60)).filter(Boolean)
         : [];
-      const imageUrl = String(body.imageUrl ?? '').trim();
-      const notes = String(body.notes ?? '').trim();
+      const imageUrl = imageCheck.url;
+      const notes = sanitizeText(body.notes, 5000);
 
       const rows = await sql`
         UPDATE equipment

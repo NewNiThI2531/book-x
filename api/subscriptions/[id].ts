@@ -1,6 +1,12 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ensureSchema, getSql, isDatabaseConfigured } from '../_lib/db.js';
 import { requireUserAuth } from '../_lib/auth.js';
+import {
+  sanitizeDateString,
+  sanitizeNonNegativeNumber,
+  sanitizeText,
+  sanitizeUrl,
+} from '../_lib/validation.js';
 
 function mapSubscriptionRow(row: Record<string, unknown>) {
   return {
@@ -25,7 +31,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(503).json({ error: 'Database not configured (Demo Mode)' });
   }
 
-  const requiredPerm = req.method === 'DELETE' ? 'deleteData' : 'editData';
+  if (req.method !== 'GET' && req.method !== 'PUT' && req.method !== 'DELETE') {
+    return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const requiredPerm =
+    req.method === 'GET'
+      ? 'viewSubscriptions'
+      : req.method === 'DELETE'
+        ? 'deleteData'
+        : 'editData';
   if (!(await requireUserAuth(req, res, requiredPerm))) return;
 
   const id = Array.isArray(req.query.id) ? req.query.id[0] : req.query.id;
@@ -47,25 +62,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (req.method === 'PUT') {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const name = String(body.name ?? '').trim();
+      const name = sanitizeText(body.name, 200);
       if (!name) {
         return res.status(400).json({ error: 'กรุณาระบุชื่อบริการ' });
       }
 
-      const billingCycle = String(body.billingCycle ?? 'รายเดือน').trim();
-      const price = Number.isFinite(Number(body.price)) ? Number(body.price) : 0;
+      const urlCheck = sanitizeUrl(body.manageUrl);
+      if (!urlCheck.valid) {
+        return res.status(400).json({ error: urlCheck.error });
+      }
+
+      const billingCycle = sanitizeText(body.billingCycle ?? 'รายเดือน', 40) || 'รายเดือน';
+      const price = sanitizeNonNegativeNumber(body.price);
       const nextBillingDate =
-        billingCycle === 'รายครั้ง'
-          ? null
-          : body.nextBillingDate
-            ? String(body.nextBillingDate).trim()
-            : null;
-      const paymentArrangement = String(body.paymentArrangement ?? 'จ่ายเอง').trim();
-      const status = String(body.status ?? 'ต่ออายุอยู่').trim();
-      const paymentMethod = String(body.paymentMethod ?? '').trim();
-      const accountEmail = String(body.accountEmail ?? '').trim();
-      const manageUrl = String(body.manageUrl ?? '').trim();
-      const notes = String(body.notes ?? '').trim();
+        billingCycle === 'รายครั้ง' ? null : sanitizeDateString(body.nextBillingDate);
+      const paymentArrangement = sanitizeText(body.paymentArrangement ?? 'จ่ายเอง', 60) || 'จ่ายเอง';
+      const status = sanitizeText(body.status ?? 'ต่ออายุอยู่', 40) || 'ต่ออายุอยู่';
+      const paymentMethod = sanitizeText(body.paymentMethod, 120);
+      const accountEmail = sanitizeText(body.accountEmail, 200);
+      const manageUrl = urlCheck.url;
+      const notes = sanitizeText(body.notes, 5000);
 
       const rows = await sql`
         UPDATE subscriptions

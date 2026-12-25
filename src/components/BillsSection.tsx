@@ -51,7 +51,14 @@ interface BillsSectionProps {
   canDelete?: boolean;
   onCreate: (input: BillInput) => Promise<void>;
   onCreateMany: (inputs: BillInput[]) => Promise<void>;
-  onUpdate: (id: string, input: BillInput) => Promise<void>;
+  onUpdate: (
+    id: string,
+    inputOrUpdater: BillInput | ((latest: Bill) => BillInput)
+  ) => Promise<void>;
+  onBatchUpdate?: (
+    updates: Array<{ id: string; input: BillInput }>,
+    label?: string
+  ) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
@@ -85,6 +92,7 @@ export function BillsSection({
   onCreate,
   onCreateMany,
   onUpdate,
+  onBatchUpdate,
   onDelete,
 }: BillsSectionProps) {
   const [selectedMonth, setSelectedMonth] = useState<string>(currentYearMonth());
@@ -101,8 +109,6 @@ export function BillsSection({
   const [installmentOpen, setInstallmentOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Bill | null>(null);
   const [quickProvider, setQuickProvider] = useState<string | undefined>(undefined);
-  const [togglingKey, setTogglingKey] = useState<string | null>(null);
-  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
 
   const openQuickAdd = (providerKey?: string) => {
     setEditingItem(null);
@@ -257,39 +263,33 @@ export function BillsSection({
 
   const activeMobileFilterCount =
     (providerFilter !== 'ทั้งหมด' ? 1 : 0) +
-    (statusFilter !== 'ทั้งหมด' ? 1 : 0) +
-    (cutoffFilter !== 'ทั้งหมด' ? 1 : 0);
+    (statusFilter !== 'ทั้งหมด' ? 1 : 0);
 
-  const isBillBusy = (billId: string) =>
-    updatingStatusId === billId || Boolean(togglingKey?.startsWith(`${billId}:`));
-
-  const handleStatusChange = async (bill: Bill, nextStatus: BillStatus) => {
-    if (bill.status === nextStatus || isBillBusy(bill.id)) return;
-    setUpdatingStatusId(bill.id);
-    try {
-      await onUpdate(bill.id, {
-        title: bill.title,
-        provider: bill.provider,
-        billingMonth: bill.billingMonth,
-        cycleStartDate: bill.cycleStartDate,
-        statementDate: bill.statementDate,
-        dueDate: bill.dueDate,
-        totalAmount: bill.totalAmount,
-        status: nextStatus,
-        splits: bill.splits,
-        notes: bill.notes,
-      });
-    } catch (err) {
+  const handleStatusChange = (bill: Bill, nextStatus: BillStatus) => {
+    if (!canEdit || bill.status === nextStatus) return;
+    void onUpdate(bill.id, (latest) => ({
+      title: latest.title,
+      provider: latest.provider,
+      billingMonth: latest.billingMonth,
+      cycleStartDate: latest.cycleStartDate,
+      statementDate: latest.statementDate,
+      dueDate: latest.dueDate,
+      totalAmount: latest.totalAmount,
+      status: nextStatus,
+      splits: latest.splits,
+      notes: latest.notes,
+    })).catch((err) => {
       console.error('Failed to update bill status:', err);
-    } finally {
-      setUpdatingStatusId(null);
-    }
+    });
   };
 
   const handleMarkProviderPaid = async (_provider: string, billsToPay: Bill[]) => {
-    for (const bill of billsToPay) {
-      if (bill.status !== 'รอจ่าย') continue;
-      await onUpdate(bill.id, {
+    if (!canEdit) return;
+    const unpaid = billsToPay.filter((b) => b.status === 'รอจ่าย');
+    if (unpaid.length === 0) return;
+    const updates = unpaid.map((bill) => ({
+      id: bill.id,
+      input: {
         title: bill.title,
         provider: bill.provider,
         billingMonth: bill.billingMonth,
@@ -297,38 +297,36 @@ export function BillsSection({
         statementDate: bill.statementDate,
         dueDate: bill.dueDate,
         totalAmount: bill.totalAmount,
-        status: 'จ่ายแล้ว',
+        status: 'จ่ายแล้ว' as BillStatus,
         splits: bill.splits,
         notes: bill.notes,
-      });
+      },
+    }));
+    if (onBatchUpdate) {
+      await onBatchUpdate(updates, 'บันทึกจ่ายบิลแล้ว');
+    } else {
+      await Promise.all(updates.map((u) => onUpdate(u.id, u.input)));
     }
   };
 
-  const handleToggleSplitSettled = async (bill: Bill, splitId: string) => {
-    if (isBillBusy(bill.id)) return;
-    const key = `${bill.id}:${splitId}`;
-    setTogglingKey(key);
-    try {
-      const nextSplits = bill.splits.map((sp) =>
+  const handleToggleSplitSettled = (bill: Bill, splitId: string) => {
+    if (!canEdit) return;
+    void onUpdate(bill.id, (latest) => ({
+      title: latest.title,
+      provider: latest.provider,
+      billingMonth: latest.billingMonth,
+      cycleStartDate: latest.cycleStartDate,
+      statementDate: latest.statementDate,
+      dueDate: latest.dueDate,
+      totalAmount: latest.totalAmount,
+      status: latest.status,
+      splits: latest.splits.map((sp) =>
         sp.id === splitId ? { ...sp, settled: !sp.settled } : sp
-      );
-      await onUpdate(bill.id, {
-        title: bill.title,
-        provider: bill.provider,
-        billingMonth: bill.billingMonth,
-        cycleStartDate: bill.cycleStartDate,
-        statementDate: bill.statementDate,
-        dueDate: bill.dueDate,
-        totalAmount: bill.totalAmount,
-        status: bill.status,
-        splits: nextSplits,
-        notes: bill.notes,
-      });
-    } catch (err) {
+      ),
+      notes: latest.notes,
+    })).catch((err) => {
       console.error('Failed to toggle split settled state:', err);
-    } finally {
-      setTogglingKey(null);
-    }
+    });
   };
 
   // Read-only status summary by provider (paid vs unpaid) for the active view
@@ -431,14 +429,16 @@ export function BillsSection({
       <>
         <BillsHistoryView
           historyItems={historyItems}
+          canEdit={canEdit}
           onBack={() => setShowHistory(false)}
           onEditBill={(bill) => {
+            if (!canEdit) return;
             setEditingItem(bill);
             setFormOpen(true);
           }}
         />
         <BillFormModal
-          open={formOpen}
+          open={formOpen && (editingItem ? canEdit : canCreate)}
           editingItem={editingItem}
           defaultMonth={editingItem?.billingMonth || thisMonth}
           initialProvider={quickProvider}
@@ -449,7 +449,7 @@ export function BillsSection({
           }}
           onSubmit={handleFormSubmit}
           onSubmitMany={onCreateMany}
-          onDelete={onDelete}
+          onDelete={canDelete ? onDelete : undefined}
         />
       </>
     );
@@ -957,11 +957,11 @@ export function BillsSection({
           bills={filteredItems}
           selectedMonth={selectedMonth}
           personFilter={personFilter}
-          togglingKey={togglingKey}
-          updatingStatusId={updatingStatusId}
-          onToggleSplitSettled={(bill, splitId) => void handleToggleSplitSettled(bill, splitId)}
-          onStatusChange={(bill, nextStatus) => void handleStatusChange(bill, nextStatus)}
+          canEdit={canEdit}
+          onToggleSplitSettled={(bill, splitId) => handleToggleSplitSettled(bill, splitId)}
+          onStatusChange={(bill, nextStatus) => handleStatusChange(bill, nextStatus)}
           onEditBill={(bill) => {
+            if (!canEdit) return;
             setEditingItem(bill);
             setFormOpen(true);
           }}
@@ -1042,7 +1042,7 @@ export function BillsSection({
                         )}
                         {isPostCutoff ? (
                           <span className="text-violet-300 font-medium">
-                            ยกไปรอบ {formatThaiMonth(bill.billingMonth)}
+                            ยกไปรอบ {formatThaiMonth(getEffectiveBillingMonth(bill))}
                           </span>
                         ) : (
                           bill.dueDate && (
@@ -1062,49 +1062,56 @@ export function BillsSection({
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <div className="relative inline-flex items-center">
-                          <select
-                            aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
-                            value={bill.status}
-                            disabled={isBillBusy(bill.id)}
-                            onChange={(e) =>
-                              handleStatusChange(bill, e.target.value as BillStatus)
-                            }
-                            className={`appearance-none h-9 min-w-[152px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
+                        {canEdit ? (
+                          <div className="relative inline-flex items-center">
+                            <select
+                              aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
+                              value={bill.status}
+                              onChange={(e) =>
+                                handleStatusChange(bill, e.target.value as BillStatus)
+                              }
+                              className={`appearance-none h-9 min-w-[152px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none ${BILL_STATUS_STYLES[bill.status]}`}
+                            >
+                              {BILL_STATUSES.map((st) => (
+                                <option
+                                  key={st}
+                                  value={st}
+                                  className="bg-[#1C1C1E] text-[#F5F5F7]"
+                                >
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="w-3 h-3 pointer-events-none absolute right-1.5 opacity-75" />
+                          </div>
+                        ) : (
+                          <span
+                            className={`h-8 px-2.5 rounded-sm text-[11px] font-medium border inline-flex items-center ${BILL_STATUS_STYLES[bill.status]}`}
                           >
-                            {BILL_STATUSES.map((st) => (
-                              <option
-                                key={st}
-                                value={st}
-                                className="bg-[#1C1C1E] text-[#F5F5F7]"
-                              >
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-3 h-3 pointer-events-none absolute right-1.5 opacity-75" />
-                        </div>
+                            {bill.status}
+                          </span>
+                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingItem(bill);
-                            setFormOpen(true);
-                          }}
-                          className="h-7 w-7 rounded-md bg-[#222225] border border-[#2C2C2E] flex items-center justify-center text-[#D1D1D6] cursor-pointer"
-                          aria-label={`แก้ไข ${bill.title}`}
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingItem(bill);
+                              setFormOpen(true);
+                            }}
+                            className="h-9 w-9 rounded-md bg-[#222225] border border-[#2C2C2E] flex items-center justify-center text-[#D1D1D6] cursor-pointer"
+                            aria-label={`แก้ไข ${bill.title}`}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
 
                   {visibleSplits.length > 0 && (
                     <div className="px-3.5 py-2.5 bg-[#171719] space-y-2">
-                      {visibleSplits.map((sp) => {
-                        const isBusy = isBillBusy(bill.id);
-                        return (
+                      {visibleSplits.map((sp) => (
                           <div
                             key={sp.id}
                             className="flex items-center justify-between gap-2 text-xs"
@@ -1122,23 +1129,36 @@ export function BillsSection({
                               <span className="font-medium text-[#F5F5F7] tabular-nums">
                                 {formatBaht(sp.amount)}
                               </span>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleToggleSplitSettled(bill, sp.id)}
-                                className={`h-7 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                                  sp.settled
-                                    ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
-                                    : 'bg-[#1C1C1E] text-amber-300 border-amber-500/30'
-                                }`}
-                              >
-                                {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
-                                <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
-                              </button>
+                              {canEdit ? (
+                                <button
+                                  type="button"
+                                  aria-pressed={sp.settled}
+                                  aria-label={`สลับสถานะโอนคืนของ ${sp.person} รายการ ${bill.title}`}
+                                  onClick={() => handleToggleSplitSettled(bill, sp.id)}
+                                  className={`h-8 w-[92px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-transform active:scale-95 cursor-pointer ${
+                                    sp.settled
+                                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                                      : 'bg-[#1C1C1E] text-amber-300 border-amber-500/30'
+                                  }`}
+                                >
+                                  {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                  <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                </button>
+                              ) : (
+                                <span
+                                  className={`h-7 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                                    sp.settled
+                                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                                      : 'bg-[#1C1C1E] text-amber-300 border-amber-500/30'
+                                  }`}
+                                >
+                                  {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                  <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                </span>
+                              )}
                             </div>
                           </div>
-                        );
-                      })}
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1319,7 +1339,6 @@ export function BillsSection({
                         ) : (
                           <div className="space-y-1.5">
                             {visibleSplits.map((sp) => {
-                              const isBusy = togglingKey === `${bill.id}:${sp.id}`;
                               const isSelf = sp.person === 'ตัวเอง';
                               return (
                                 <div
@@ -1347,19 +1366,33 @@ export function BillsSection({
                                     >
                                       {formatBaht(sp.amount)}
                                     </span>
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleToggleSplitSettled(bill, sp.id)}
-                                      className={`h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
-                                        sp.settled
-                                          ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25 hover:border-emerald-400/50'
-                                          : 'bg-[#171719] text-amber-300 border-amber-500/30 hover:border-amber-400/60'
-                                      }`}
-                                    >
-                                      {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
-                                      <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
-                                    </button>
+                                    {canEdit ? (
+                                      <button
+                                        type="button"
+                                        aria-pressed={sp.settled}
+                                        aria-label={`สลับสถานะโอนคืนของ ${sp.person} รายการ ${bill.title}`}
+                                        onClick={() => handleToggleSplitSettled(bill, sp.id)}
+                                        className={`h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
+                                          sp.settled
+                                            ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25 hover:border-emerald-400/50'
+                                            : 'bg-[#171719] text-amber-300 border-amber-500/30 hover:border-amber-400/60'
+                                        }`}
+                                      >
+                                        {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                        <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                      </button>
+                                    ) : (
+                                      <span
+                                        className={`h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                                          sp.settled
+                                            ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                                            : 'bg-[#171719] text-amber-300 border-amber-500/30'
+                                        }`}
+                                      >
+                                        {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                        <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               );
@@ -1369,28 +1402,35 @@ export function BillsSection({
                       </td>
 
                       <td className="py-2.5 px-3 text-center border-r border-[#2A2A2D]/60">
-                        <div className="relative inline-flex items-center">
-                          <select
-                            aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
-                            value={bill.status}
-                            disabled={isBillBusy(bill.id)}
-                            onChange={(e) =>
-                              handleStatusChange(bill, e.target.value as BillStatus)
-                            }
-                            className={`appearance-none h-8 lg:h-7 min-w-[144px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
+                        {canEdit ? (
+                          <div className="relative inline-flex items-center">
+                            <select
+                              aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
+                              value={bill.status}
+                              onChange={(e) =>
+                                handleStatusChange(bill, e.target.value as BillStatus)
+                              }
+                              className={`appearance-none h-8 lg:h-7 min-w-[144px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors ${BILL_STATUS_STYLES[bill.status]}`}
+                            >
+                              {BILL_STATUSES.map((st) => (
+                                <option
+                                  key={st}
+                                  value={st}
+                                  className="bg-[#1C1C1E] text-[#F5F5F7]"
+                                >
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="w-3 h-3 pointer-events-none absolute right-1.5 opacity-75" />
+                          </div>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center justify-center h-7 min-w-[120px] px-2.5 rounded-sm text-[11px] font-medium border ${BILL_STATUS_STYLES[bill.status]}`}
                           >
-                            {BILL_STATUSES.map((st) => (
-                              <option
-                                key={st}
-                                value={st}
-                                className="bg-[#1C1C1E] text-[#F5F5F7]"
-                              >
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-3 h-3 pointer-events-none absolute right-1.5 opacity-75" />
-                        </div>
+                            {bill.status}
+                          </span>
+                        )}
                       </td>
 
                       <td className="py-3 px-3.5 text-right font-semibold text-[#F5F5F7] tabular-nums whitespace-nowrap border-r border-[#2A2A2D]/60">
@@ -1403,18 +1443,22 @@ export function BillsSection({
                       </td>
 
                       <td className="py-2.5 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingItem(bill);
-                            setFormOpen(true);
-                          }}
-                          className="p-1.5 rounded-md bg-[#222225] border border-[#2C2C2E] hover:border-[#48484A] text-[#D1D1D6] hover:text-[#F5F5F7] transition-colors cursor-pointer"
-                          title="แก้ไขบิล"
-                          aria-label={`แก้ไข ${bill.title}`}
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingItem(bill);
+                              setFormOpen(true);
+                            }}
+                            className="p-1.5 rounded-md bg-[#222225] border border-[#2C2C2E] hover:border-[#48484A] text-[#D1D1D6] hover:text-[#F5F5F7] transition-colors cursor-pointer"
+                            title="แก้ไขบิล"
+                            aria-label={`แก้ไข ${bill.title}`}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : (
+                          <span className="text-xs text-[#6E6E73]">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1452,9 +1496,7 @@ export function BillsSection({
                         : 'text-emerald-300'
                     }`}
                   >
-                    {formatBaht(
-                      filteredTotals.inCycle > 0 ? filteredTotals.inCycle : filteredTotals.all
-                    )}
+                    {formatBaht(filteredTotals.all)}
                   </td>
                   <td />
                 </tr>
@@ -1480,7 +1522,7 @@ export function BillsSection({
 
       {/* Add / Edit Modal */}
       <BillFormModal
-        open={formOpen}
+        open={formOpen && (editingItem ? canEdit : canCreate)}
         editingItem={editingItem}
         defaultMonth={selectedMonth}
         initialProvider={quickProvider}

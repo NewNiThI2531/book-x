@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, CheckCircle2, Loader2, RotateCcw } from 'lucide-react';
+import { AlertCircle, ArrowDown, CheckCircle2, Loader2, RotateCcw } from 'lucide-react';
 import { BillsSection } from './components/BillsSection';
 import { EquipmentSection } from './components/EquipmentSection';
 import { Header } from './components/Header';
@@ -103,23 +103,32 @@ export function App() {
   const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [toast, setToast] = useState<{
     message: string;
+    variant?: 'success' | 'error';
     onUndo?: () => void;
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const billsRef = useRef<Bill[]>(bills);
+  billsRef.current = bills;
+  const confirmedBillsRef = useRef<Map<string, Bill>>(new Map());
+  const billSyncQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const billMutationSeqRef = useRef<Map<string, number>>(new Map());
 
-  const showToast = useCallback((message: string, onUndo?: () => void) => {
-    if (toastTimerRef.current) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    setToast({ message, onUndo });
-    toastTimerRef.current = window.setTimeout(
-      () => {
-        setToast(null);
-        toastTimerRef.current = null;
-      },
-      onUndo ? 4500 : 2600
-    );
-  }, []);
+  const showToast = useCallback(
+    (message: string, onUndo?: () => void, variant: 'success' | 'error' = 'success') => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({ message, onUndo, variant });
+      toastTimerRef.current = window.setTimeout(
+        () => {
+          setToast(null);
+          toastTimerRef.current = null;
+        },
+        onUndo ? 4500 : variant === 'error' ? 3800 : 2600
+      );
+    },
+    []
+  );
 
   const handleUnauthorized = useCallback((notice?: string) => {
     setAuthStatus((prev) =>
@@ -146,6 +155,8 @@ export function App() {
         setEquipment(eqList);
         setSubscriptions(subList);
         setBills(billList);
+        billsRef.current = billList;
+        confirmedBillsRef.current = new Map(billList.map((b) => [b.id, b]));
       } catch (err) {
         if (err instanceof UnauthorizedError) {
           handleUnauthorized('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
@@ -342,23 +353,40 @@ export function App() {
   };
 
   const handleUpdateEquipment = async (id: string, input: EquipmentInput) => {
+    const previous = equipment.find((item) => item.id === id) ?? null;
+    if (previous) {
+      setEquipment((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, ...input, updatedAt: new Date().toISOString() } : item
+        )
+      );
+      showToast('บันทึกการแก้ไขอุปกรณ์แล้ว');
+    }
     try {
       const updated = await updateEquipment(id, input);
       setEquipment((prev) => prev.map((item) => (item.id === id ? updated : item)));
-      showToast('บันทึกการแก้ไขอุปกรณ์แล้ว');
+      if (!previous) showToast('บันทึกการแก้ไขอุปกรณ์แล้ว');
     } catch (err) {
+      if (previous) {
+        setEquipment((prev) => prev.map((item) => (item.id === id ? previous : item)));
+      }
       if (err instanceof UnauthorizedError) handleUnauthorized();
       throw err;
     }
   };
 
   const handleDeleteEquipment = async (id: string) => {
+    const deletedItem = equipment.find((item) => item.id === id) ?? null;
+    setEquipment((prev) => prev.filter((item) => item.id !== id));
+    showToast('ลบอุปกรณ์เรียบร้อยแล้ว');
     try {
       await deleteEquipment(id);
-      setEquipment((prev) => prev.filter((item) => item.id !== id));
-      showToast('ลบอุปกรณ์เรียบร้อยแล้ว');
     } catch (err) {
+      if (deletedItem) {
+        setEquipment((prev) => (prev.some((i) => i.id === id) ? prev : [deletedItem, ...prev]));
+      }
       if (err instanceof UnauthorizedError) handleUnauthorized();
+      else showToast('ลบอุปกรณ์ไม่สำเร็จ ระบบย้อนคืนค่าเดิมแล้ว', undefined, 'error');
       throw err;
     }
   };
@@ -376,23 +404,40 @@ export function App() {
   };
 
   const handleUpdateSubscription = async (id: string, input: SubscriptionInput) => {
+    const previous = subscriptions.find((item) => item.id === id) ?? null;
+    if (previous) {
+      setSubscriptions((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, ...input, updatedAt: new Date().toISOString() } : item
+        )
+      );
+      showToast('บันทึกการแก้ไข Subscription แล้ว');
+    }
     try {
       const updated = await updateSubscription(id, input);
       setSubscriptions((prev) => prev.map((item) => (item.id === id ? updated : item)));
-      showToast('บันทึกการแก้ไข Subscription แล้ว');
+      if (!previous) showToast('บันทึกการแก้ไข Subscription แล้ว');
     } catch (err) {
+      if (previous) {
+        setSubscriptions((prev) => prev.map((item) => (item.id === id ? previous : item)));
+      }
       if (err instanceof UnauthorizedError) handleUnauthorized();
       throw err;
     }
   };
 
   const handleDeleteSubscription = async (id: string) => {
+    const deletedItem = subscriptions.find((item) => item.id === id) ?? null;
+    setSubscriptions((prev) => prev.filter((item) => item.id !== id));
+    showToast('ลบ Subscription เรียบร้อยแล้ว');
     try {
       await deleteSubscription(id);
-      setSubscriptions((prev) => prev.filter((item) => item.id !== id));
-      showToast('ลบ Subscription เรียบร้อยแล้ว');
     } catch (err) {
+      if (deletedItem) {
+        setSubscriptions((prev) => (prev.some((i) => i.id === id) ? prev : [deletedItem, ...prev]));
+      }
       if (err instanceof UnauthorizedError) handleUnauthorized();
+      else showToast('ลบ Subscription ไม่สำเร็จ ระบบย้อนคืนค่าเดิมแล้ว', undefined, 'error');
       throw err;
     }
   };
@@ -401,7 +446,12 @@ export function App() {
   const handleCreateBill = async (input: BillInput) => {
     try {
       const created = await createBill(input);
-      setBills((prev) => [created, ...prev]);
+      confirmedBillsRef.current.set(created.id, created);
+      setBills((prev) => {
+        const next = [created, ...prev];
+        billsRef.current = next;
+        return next;
+      });
       showToast('เพิ่มบิล / รายจ่ายเรียบร้อยแล้ว');
     } catch (err) {
       if (err instanceof UnauthorizedError) handleUnauthorized();
@@ -411,12 +461,13 @@ export function App() {
 
   const handleCreateManyBills = async (inputs: BillInput[]) => {
     try {
-      const createdList: Bill[] = [];
-      for (const input of inputs) {
-        const created = await createBill(input);
-        createdList.push(created);
-      }
-      setBills((prev) => [...createdList.reverse(), ...prev]);
+      const createdList = await Promise.all(inputs.map((input) => createBill(input)));
+      for (const c of createdList) confirmedBillsRef.current.set(c.id, c);
+      setBills((prev) => {
+        const next = [...createdList.reverse(), ...prev];
+        billsRef.current = next;
+        return next;
+      });
       showToast(`เพิ่มบิลเรียบร้อยแล้ว ${createdList.length} รายการ`);
     } catch (err) {
       if (err instanceof UnauthorizedError) handleUnauthorized();
@@ -424,63 +475,204 @@ export function App() {
     }
   };
 
-  const handleUpdateBill = async (id: string, input: BillInput) => {
-    const previousBill = bills.find((item) => item.id === id) ?? null;
-    // Optimistic UI: reflect changes immediately, roll back on failure
-    if (previousBill) {
-      setBills((prev) =>
-        prev.map((item) =>
-          item.id === id ? { ...item, ...input, updatedAt: new Date().toISOString() } : item
-        )
-      );
-    }
-    try {
-      const updated = await updateBill(id, input);
-      setBills((prev) => prev.map((item) => (item.id === id ? updated : item)));
-      showToast(
-        'บันทึกข้อมูลบิลแล้ว',
-        previousBill
-          ? () => {
-              const revertPayload: BillInput = {
-                title: previousBill.title,
-                provider: previousBill.provider,
-                billingMonth: previousBill.billingMonth,
-                cycleStartDate: previousBill.cycleStartDate,
-                statementDate: previousBill.statementDate,
-                dueDate: previousBill.dueDate,
-                totalAmount: previousBill.totalAmount,
-                status: previousBill.status,
-                splits: previousBill.splits,
-                notes: previousBill.notes,
-              };
-              setBills((prev) => prev.map((b) => (b.id === id ? previousBill : b)));
-              void updateBill(id, revertPayload)
-                .then((reverted) => {
-                  setBills((prev) => prev.map((b) => (b.id === id ? reverted : b)));
-                  showToast('ย้อนคืนสถานะเดิมแล้ว');
-                })
-                .catch(() => {
-                  void loadAllData(authStatus?.user?.permissions);
-                });
+  const billToInput = (b: Bill): BillInput => ({
+    title: b.title,
+    provider: b.provider,
+    billingMonth: b.billingMonth,
+    cycleStartDate: b.cycleStartDate,
+    statementDate: b.statementDate,
+    dueDate: b.dueDate,
+    totalAmount: b.totalAmount,
+    status: b.status,
+    splits: b.splits,
+    notes: b.notes,
+  });
+
+  const handleUpdateBill = async (
+    id: string,
+    inputOrUpdater: BillInput | ((latest: Bill) => BillInput)
+  ) => {
+    const latestBill = billsRef.current.find((item) => item.id === id) ?? null;
+    const input =
+      typeof inputOrUpdater === 'function'
+        ? latestBill
+          ? inputOrUpdater(latestBill)
+          : null
+        : inputOrUpdater;
+    if (!input) return;
+
+    const confirmedFallback = confirmedBillsRef.current.get(id) ?? latestBill;
+    const nextSeq = (billMutationSeqRef.current.get(id) ?? 0) + 1;
+    billMutationSeqRef.current.set(id, nextSeq);
+
+    // Optimistic UI: update billsRef synchronously & show undo toast in 0ms
+    if (latestBill) {
+      const optimisticBill: Bill = {
+        ...latestBill,
+        ...input,
+        updatedAt: new Date().toISOString(),
+      };
+      billsRef.current = billsRef.current.map((item) => (item.id === id ? optimisticBill : item));
+      setBills(billsRef.current);
+      showToast('บันทึกข้อมูลบิลแล้ว', () => {
+        const undoSeq = (billMutationSeqRef.current.get(id) ?? 0) + 1;
+        billMutationSeqRef.current.set(id, undoSeq);
+        billsRef.current = billsRef.current.map((b) => (b.id === id ? latestBill : b));
+        setBills(billsRef.current);
+        showToast('ย้อนคืนสถานะเดิมแล้ว');
+        const prevTask = billSyncQueueRef.current.get(id) ?? Promise.resolve();
+        const undoTask = prevTask
+          .catch(() => {})
+          .then(async () => {
+            const reverted = await updateBill(id, billToInput(latestBill));
+            confirmedBillsRef.current.set(id, reverted);
+            if (billMutationSeqRef.current.get(id) === undoSeq) {
+              billsRef.current = billsRef.current.map((b) => (b.id === id ? reverted : b));
+              setBills(billsRef.current);
             }
-          : undefined
-      );
+          })
+          .catch(() => {
+            void loadAllData(authStatus?.user?.permissions);
+          });
+        billSyncQueueRef.current.set(id, undoTask);
+      });
+    }
+
+    // Serialize network sync per bill ID so rapid consecutive clicks never race out-of-order
+    const prevTask = billSyncQueueRef.current.get(id) ?? Promise.resolve();
+    const syncTask = prevTask
+      .catch(() => {})
+      .then(async () => {
+        const updated = await updateBill(id, input);
+        confirmedBillsRef.current.set(id, updated);
+        if (billMutationSeqRef.current.get(id) === nextSeq) {
+          billsRef.current = billsRef.current.map((item) => (item.id === id ? updated : item));
+          setBills(billsRef.current);
+        }
+      });
+
+    billSyncQueueRef.current.set(id, syncTask);
+
+    try {
+      await syncTask;
     } catch (err) {
-      if (previousBill) {
-        setBills((prev) => prev.map((item) => (item.id === id ? previousBill : item)));
+      if (billMutationSeqRef.current.get(id) === nextSeq) {
+        if (confirmedFallback) {
+          billsRef.current = billsRef.current.map((item) =>
+            item.id === id ? confirmedFallback : item
+          );
+          setBills(billsRef.current);
+        }
+        if (err instanceof UnauthorizedError) {
+          handleUnauthorized();
+        } else {
+          showToast('บันทึกไม่สำเร็จ ระบบย้อนคืนค่าเดิมแล้ว', undefined, 'error');
+        }
+      } else if (err instanceof UnauthorizedError) {
+        handleUnauthorized();
       }
-      if (err instanceof UnauthorizedError) handleUnauthorized();
       throw err;
     }
   };
 
+  const handleBatchUpdateBills = async (
+    updates: Array<{ id: string; input: BillInput }>,
+    label = 'อัปเดตบิลแล้ว'
+  ) => {
+    if (updates.length === 0) return;
+    const snapshots = new Map<string, Bill>();
+    const seqMap = new Map<string, number>();
+
+    for (const { id } of updates) {
+      const curr = billsRef.current.find((b) => b.id === id);
+      if (curr) snapshots.set(id, curr);
+      const nextSeq = (billMutationSeqRef.current.get(id) ?? 0) + 1;
+      billMutationSeqRef.current.set(id, nextSeq);
+      seqMap.set(id, nextSeq);
+    }
+
+    const updateById = new Map(updates.map((u) => [u.id, u.input]));
+    billsRef.current = billsRef.current.map((b) => {
+      const inp = updateById.get(b.id);
+      return inp ? { ...b, ...inp, updatedAt: new Date().toISOString() } : b;
+    });
+    setBills(billsRef.current);
+
+    showToast(`${label} ${updates.length} รายการ`, () => {
+      const undoEntries = Array.from(snapshots.entries());
+      billsRef.current = billsRef.current.map((b) => snapshots.get(b.id) ?? b);
+      setBills(billsRef.current);
+      showToast(`ย้อนคืนทั้ง ${undoEntries.length} รายการแล้ว`);
+      void Promise.allSettled(
+        undoEntries.map(async ([id, prevBill]) => {
+          const undoSeq = (billMutationSeqRef.current.get(id) ?? 0) + 1;
+          billMutationSeqRef.current.set(id, undoSeq);
+          const reverted = await updateBill(id, billToInput(prevBill));
+          confirmedBillsRef.current.set(id, reverted);
+          if (billMutationSeqRef.current.get(id) === undoSeq) {
+            billsRef.current = billsRef.current.map((b) => (b.id === id ? reverted : b));
+            setBills(billsRef.current);
+          }
+        })
+      );
+    });
+
+    const results = await Promise.allSettled(
+      updates.map(async ({ id, input }) => {
+        const updated = await updateBill(id, input);
+        confirmedBillsRef.current.set(id, updated);
+        if (billMutationSeqRef.current.get(id) === seqMap.get(id)) {
+          billsRef.current = billsRef.current.map((b) => (b.id === id ? updated : b));
+          setBills(billsRef.current);
+        }
+      })
+    );
+
+    const failedIds: string[] = [];
+    let sawUnauthorized = false;
+    results.forEach((r, idx) => {
+      if (r.status === 'rejected') {
+        if (r.reason instanceof UnauthorizedError) sawUnauthorized = true;
+        failedIds.push(updates[idx].id);
+      }
+    });
+
+    if (failedIds.length > 0) {
+      billsRef.current = billsRef.current.map((b) => {
+        if (!failedIds.includes(b.id)) return b;
+        if (billMutationSeqRef.current.get(b.id) !== seqMap.get(b.id)) return b;
+        return confirmedBillsRef.current.get(b.id) ?? snapshots.get(b.id) ?? b;
+      });
+      setBills(billsRef.current);
+      if (sawUnauthorized) {
+        handleUnauthorized();
+      } else {
+        showToast(
+          `อัปเดตไม่สำเร็จ ${failedIds.length} รายการ ระบบย้อนคืนค่าเดิมแล้ว`,
+          undefined,
+          'error'
+        );
+      }
+    }
+  };
+
   const handleDeleteBill = async (id: string) => {
+    const deletedItem = billsRef.current.find((item) => item.id === id) ?? null;
+    billsRef.current = billsRef.current.filter((item) => item.id !== id);
+    setBills(billsRef.current);
+    showToast('ลบบิลเรียบร้อยแล้ว');
     try {
       await deleteBill(id);
-      setBills((prev) => prev.filter((item) => item.id !== id));
-      showToast('ลบบิลเรียบร้อยแล้ว');
+      confirmedBillsRef.current.delete(id);
     } catch (err) {
+      if (deletedItem) {
+        billsRef.current = billsRef.current.some((b) => b.id === id)
+          ? billsRef.current
+          : [deletedItem, ...billsRef.current];
+        setBills(billsRef.current);
+      }
       if (err instanceof UnauthorizedError) handleUnauthorized();
+      else showToast('ลบบิลไม่สำเร็จ ระบบย้อนคืนค่าเดิมแล้ว', undefined, 'error');
       throw err;
     }
   };
@@ -654,6 +846,7 @@ export function App() {
             onCreate={handleCreateBill}
             onCreateMany={handleCreateManyBills}
             onUpdate={handleUpdateBill}
+            onBatchUpdate={handleBatchUpdateBills}
             onDelete={handleDeleteBill}
           />
         )}
@@ -699,9 +892,19 @@ export function App() {
       )}
 
       {toast && (
-        <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center justify-between sm:justify-start gap-3 px-3.5 py-2.5 rounded-full bg-[#222225] border border-[#48484A] text-xs font-medium text-[#F5F5F7] shadow-xl animate-modal-panel">
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 left-4 right-4 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto z-50 flex items-center justify-between sm:justify-start gap-3 px-3.5 py-2.5 rounded-full bg-[#222225] border text-xs font-medium text-[#F5F5F7] shadow-xl animate-modal-panel max-w-md ${
+            toast.variant === 'error' ? 'border-rose-500/60' : 'border-[#48484A]'
+          }`}
+        >
           <span className="inline-flex items-center gap-2 min-w-0">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            {toast.variant === 'error' ? (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
             <span className="truncate">{toast.message}</span>
           </span>
           {toast.onUndo && (

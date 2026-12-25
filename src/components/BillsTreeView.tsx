@@ -30,8 +30,7 @@ interface BillsTreeViewProps {
   bills: Bill[];
   selectedMonth: string;
   personFilter: 'ทั้งหมด' | BillPerson;
-  togglingKey: string | null;
-  updatingStatusId: string | null;
+  canEdit?: boolean;
   onToggleSplitSettled: (bill: Bill, splitId: string) => void;
   onStatusChange: (bill: Bill, nextStatus: BillStatus) => void;
   onEditBill: (bill: Bill) => void;
@@ -55,8 +54,7 @@ export function BillsTreeView({
   bills,
   selectedMonth,
   personFilter,
-  togglingKey,
-  updatingStatusId,
+  canEdit = true,
   onToggleSplitSettled,
   onStatusChange,
   onEditBill,
@@ -325,37 +323,47 @@ export function BillsTreeView({
                           )}
                         </div>
 
-                        <div className="relative inline-flex items-center">
-                          <select
-                            aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
-                            value={bill.status}
-                            disabled={updatingStatusId === bill.id}
-                            onChange={(e) =>
-                              onStatusChange(bill, e.target.value as BillStatus)
-                            }
-                            className={`appearance-none h-9 sm:h-7 min-w-[152px] sm:min-w-[144px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors disabled:opacity-50 ${BILL_STATUS_STYLES[bill.status]}`}
+                        {canEdit ? (
+                          <div className="relative inline-flex items-center">
+                            <select
+                              aria-label={`เปลี่ยนสถานะบิล ${bill.title}`}
+                              value={bill.status}
+                              onChange={(e) =>
+                                onStatusChange(bill, e.target.value as BillStatus)
+                              }
+                              className={`appearance-none h-9 sm:h-7 min-w-[152px] sm:min-w-[144px] pl-2.5 pr-7 rounded-sm text-[11px] font-medium border cursor-pointer focus:outline-none transition-colors ${BILL_STATUS_STYLES[bill.status]}`}
+                            >
+                              {BILL_STATUSES.map((st) => (
+                                <option
+                                  key={st}
+                                  value={st}
+                                  className="bg-[#1C1C1E] text-[#F5F5F7]"
+                                >
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="w-3 h-3 pointer-events-none absolute right-1.5 opacity-75" />
+                          </div>
+                        ) : (
+                          <span
+                            className={`h-7 px-2.5 rounded-sm text-[11px] font-medium border inline-flex items-center ${BILL_STATUS_STYLES[bill.status]}`}
                           >
-                            {BILL_STATUSES.map((st) => (
-                              <option
-                                key={st}
-                                value={st}
-                                className="bg-[#1C1C1E] text-[#F5F5F7]"
-                              >
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-3 h-3 pointer-events-none absolute right-1.5 opacity-75" />
-                        </div>
+                            {bill.status}
+                          </span>
+                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => onEditBill(bill)}
-                          className="p-1.5 rounded-md bg-[#222225] border border-[#2C2C2E] hover:border-[#48484A] text-[#D1D1D6] hover:text-[#F5F5F7] transition-colors cursor-pointer"
-                          title="แก้ไขบิล"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => onEditBill(bill)}
+                            className="p-2 sm:p-1.5 rounded-md bg-[#222225] border border-[#2C2C2E] hover:border-[#48484A] text-[#D1D1D6] hover:text-[#F5F5F7] transition-colors cursor-pointer"
+                            title="แก้ไขบิล"
+                            aria-label={`แก้ไข ${bill.title}`}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -364,7 +372,6 @@ export function BillsTreeView({
                   {!isCollapsed && visibleSplits.length > 0 && (
                     <div className="ml-5 sm:ml-7 pl-5 sm:pl-6 border-l-2 border-[#2C2C2E] pt-2.5 space-y-2">
                       {visibleSplits.map((sp) => {
-                        const isBusy = togglingKey === `${bill.id}:${sp.id}`;
                         const pct =
                           bill.totalAmount > 0
                             ? Math.round((sp.amount / bill.totalAmount) * 100)
@@ -399,19 +406,33 @@ export function BillsTreeView({
                                 <span className="text-xs font-semibold text-[#F5F5F7] tabular-nums">
                                   {formatBaht(sp.amount)}
                                 </span>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => onToggleSplitSettled(bill, sp.id)}
-                                  className={`h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
-                                    sp.settled
-                                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25 hover:border-emerald-400/50'
-                                      : 'bg-[#171719] text-amber-300 border-amber-500/30 hover:border-amber-400/60'
-                                  }`}
-                                >
-                                  {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
-                                  <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
-                                </button>
+                                {canEdit ? (
+                                  <button
+                                    type="button"
+                                    aria-pressed={sp.settled}
+                                    aria-label={`สลับสถานะโอนคืนของ ${sp.person} รายการ ${bill.title}`}
+                                    onClick={() => onToggleSplitSettled(bill, sp.id)}
+                                    className={`h-8 sm:h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
+                                      sp.settled
+                                        ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25 hover:border-emerald-400/50'
+                                        : 'bg-[#171719] text-amber-300 border-amber-500/30 hover:border-amber-400/60'
+                                    }`}
+                                  >
+                                    {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                    <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    className={`h-7 sm:h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                                      sp.settled
+                                        ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                                        : 'bg-[#171719] text-amber-300 border-amber-500/30'
+                                    }`}
+                                  >
+                                    {sp.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                    <span>{sp.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -494,9 +515,7 @@ export function BillsTreeView({
                   {/* Level 2: Bill Split Nodes under Person */}
                   {!isCollapsed && (
                     <div className="ml-5 sm:ml-7 pl-5 sm:pl-6 border-l-2 border-[#2C2C2E] pt-2.5 space-y-2">
-                      {branch.entries.map(({ bill, split }) => {
-                        const isBusy = togglingKey === `${bill.id}:${split.id}`;
-                        return (
+                      {branch.entries.map(({ bill, split }) => (
                           <div key={`${bill.id}:${split.id}`} className="relative">
                             <span
                               aria-hidden="true"
@@ -524,24 +543,37 @@ export function BillsTreeView({
                                 <span className="text-xs font-semibold text-[#F5F5F7] tabular-nums">
                                   {formatBaht(split.amount)}
                                 </span>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => onToggleSplitSettled(bill, split.id)}
-                                  className={`h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
-                                    split.settled
-                                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25 hover:border-emerald-400/50'
-                                      : 'bg-[#171719] text-amber-300 border-amber-500/30 hover:border-amber-400/60'
-                                  }`}
-                                >
-                                  {split.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
-                                  <span>{split.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
-                                </button>
+                                {canEdit ? (
+                                  <button
+                                    type="button"
+                                    aria-pressed={split.settled}
+                                    aria-label={`สลับสถานะโอนคืนของ ${split.person} รายการ ${bill.title}`}
+                                    onClick={() => onToggleSplitSettled(bill, split.id)}
+                                    className={`h-8 sm:h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-all active:scale-95 cursor-pointer ${
+                                      split.settled
+                                        ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25 hover:border-emerald-400/50'
+                                        : 'bg-[#171719] text-amber-300 border-amber-500/30 hover:border-amber-400/60'
+                                    }`}
+                                  >
+                                    {split.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                    <span>{split.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    className={`h-7 sm:h-6 w-[88px] justify-center rounded-sm text-[10px] font-medium border inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                                      split.settled
+                                        ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                                        : 'bg-[#171719] text-amber-300 border-amber-500/30'
+                                    }`}
+                                  >
+                                    {split.settled && <Check className="w-2.5 h-2.5 shrink-0" />}
+                                    <span>{split.settled ? 'โอนคืนแล้ว' : 'ยังไม่โอน'}</span>
+                                  </span>
+                                )}
                               </div>
                             </div>
                           </div>
-                        );
-                      })}
+                      ))}
                     </div>
                   )}
                 </div>

@@ -26,8 +26,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const timestamp = Math.floor(Date.now() / 1000);
   const folder = 'book-x';
+  const allowedFormats = 'jpg,jpeg,png,webp,heic';
 
-  const paramsToSign = `folder=${folder}&timestamp=${timestamp}`;
+  // Cloudinary requires parameters sorted alphabetically before signing
+  const paramsToSign = `allowed_formats=${allowedFormats}&folder=${folder}&timestamp=${timestamp}`;
   const signature = crypto
     .createHash('sha1')
     .update(`${paramsToSign}${apiSecret}`)
@@ -37,6 +39,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     signature,
     timestamp,
     folder,
+    allowedFormats,
     cloudName,
     apiKey,
   });

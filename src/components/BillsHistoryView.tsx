@@ -14,12 +14,14 @@ import type { Bill } from '../types';
 
 interface BillsHistoryViewProps {
   historyItems: Bill[];
+  canEdit?: boolean;
   onBack: () => void;
   onEditBill: (bill: Bill) => void;
 }
 
 export function BillsHistoryView({
   historyItems,
+  canEdit = true,
   onBack,
   onEditBill,
 }: BillsHistoryViewProps) {
@@ -275,14 +277,16 @@ export function BillsHistoryView({
                         <span className="text-xs font-semibold text-[#F5F5F7] tabular-nums">
                           {formatBaht(bill.totalAmount)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onEditBill(bill)}
-                          className="h-7 w-7 rounded-md bg-[#171719] border border-[#2C2C2E] hover:border-[#48484A] text-[#98989D] hover:text-[#F5F5F7] inline-flex items-center justify-center cursor-pointer"
-                          aria-label={`ดูหรือแก้ไข ${bill.title}`}
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => onEditBill(bill)}
+                            className="h-8 w-8 sm:h-7 sm:w-7 rounded-md bg-[#171719] border border-[#2C2C2E] hover:border-[#48484A] text-[#98989D] hover:text-[#F5F5F7] inline-flex items-center justify-center cursor-pointer"
+                            aria-label={`ดูหรือแก้ไข ${bill.title}`}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}

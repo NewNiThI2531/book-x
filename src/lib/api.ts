@@ -477,6 +477,7 @@ export async function uploadEquipmentImage(file: File): Promise<{
           signature: string;
           timestamp: number;
           folder: string;
+          allowedFormats?: string;
           cloudName: string;
           apiKey: string;
         };
@@ -487,6 +488,9 @@ export async function uploadEquipmentImage(file: File): Promise<{
         formData.append('timestamp', String(sig.timestamp));
         formData.append('signature', sig.signature);
         formData.append('folder', sig.folder);
+        if (sig.allowedFormats) {
+          formData.append('allowed_formats', sig.allowedFormats);
+        }
 
         const uploadRes = await fetch(
           `https://api.cloudinary.com/v1_1/${encodeURIComponent(sig.cloudName)}/image/upload`,

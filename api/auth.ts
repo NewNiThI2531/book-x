@@ -3,6 +3,7 @@ import { getSql, isDatabaseConfigured } from './_lib/db.js';
 import {
   ADMIN_PERMISSIONS,
   DEFAULT_ADMIN_USERNAME,
+  DUMMY_PASSWORD_HASH,
   clearAllAuthCookies,
   consumeBackupCode,
   decryptSecret,
@@ -24,6 +25,13 @@ import {
   verifyPassword,
   verifyTotpCode,
 } from './_lib/auth.js';
+import {
+  MAX_PASSWORD_LENGTH,
+  checkRateLimit,
+  clearRateLimit,
+  getClientIp,
+  recordFailedAttempt,
+} from './_lib/validation.js';
 
 function resolveAuthRoute(req: VercelRequest): string {
   const qRoute = Array.isArray(req.query.route) ? req.query.route[0] : req.query.route;
@@ -89,14 +97,19 @@ async function handleSetup(req: VercelRequest, res: VercelResponse) {
   }
 
   const { password, username } = (req.body ?? {}) as { password?: string; username?: string };
-  if (!password || typeof password !== 'string' || password.length < 8) {
-    return res.status(400).json({ error: 'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร' });
+  if (
+    !password ||
+    typeof password !== 'string' ||
+    password.length < 8 ||
+    password.length > MAX_PASSWORD_LENGTH
+  ) {
+    return res.status(400).json({ error: `รหัสผ่านต้องมี 8–${MAX_PASSWORD_LENGTH} ตัวอักษร` });
   }
 
   const adminUsername = (username?.trim() || DEFAULT_ADMIN_USERNAME).slice(0, 32);
   const passwordHash = await hashPassword(password);
   const sql = getSql();
-  await sql`
+  const inserted = await sql`
     INSERT INTO users (
       id, username, display_name, role, password_hash, is_enabled,
       totp_enabled, backup_codes, permissions, created_at, updated_at
@@ -114,7 +127,13 @@ async function handleSetup(req: VercelRequest, res: VercelResponse) {
       NOW(),
       NOW()
     )
+    ON CONFLICT (id) DO NOTHING
+    RETURNING id
   `;
+
+  if (inserted.length === 0) {
+    return res.status(409).json({ error: 'ระบบถูกตั้งค่าบัญชีผู้ดูแลแล้ว กรุณาเข้าสู่ระบบตามปกติ' });
+  }
 
   setMfaPendingCookie(req, res, 'admin-primary');
   return res.status(200).json({ ok: true, needsMfaSetup: true });
@@ -130,12 +149,24 @@ async function handleLogin(req: VercelRequest, res: VercelResponse) {
   if (!username || typeof username !== 'string' || !username.trim()) {
     return res.status(400).json({ error: 'กรุณากรอกชื่อผู้ใช้ (Username)' });
   }
-  if (!password || typeof password !== 'string') {
-    return res.status(400).json({ error: 'กรุณากรอกรหัสผ่าน' });
+  if (!password || typeof password !== 'string' || password.length > MAX_PASSWORD_LENGTH) {
+    return res.status(400).json({ error: 'กรุณากรอกรหัสผ่านให้ถูกต้อง' });
+  }
+
+  const rateKey = `login:${getClientIp(req)}:${username.trim().toLowerCase().slice(0, 32)}`;
+  const rate = await checkRateLimit(rateKey, 8, 15 * 60);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+    return res.status(429).json({
+      error: `ลองเข้าสู่ระบบผิดเกินกำหนด กรุณารออีก ${Math.ceil(rate.retryAfterSeconds / 60)} นาที`,
+    });
   }
 
   const user = await findUserByUsername(username);
-  if (!user) {
+  // Constant-time password check even when user does not exist to prevent enumeration
+  const valid = await verifyPassword(password, user ? user.passwordHash : DUMMY_PASSWORD_HASH);
+  if (!user || !valid) {
+    await recordFailedAttempt(rateKey, 15 * 60);
     return res.status(401).json({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
   }
 
@@ -143,11 +174,7 @@ async function handleLogin(req: VercelRequest, res: VercelResponse) {
     return res.status(403).json({ error: 'บัญชีนี้ถูกปิดการใช้งานโดยผู้ดูแลระบบ' });
   }
 
-  const valid = await verifyPassword(password, user.passwordHash);
-  if (!valid) {
-    return res.status(401).json({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
-  }
-
+  await clearRateLimit(rateKey);
   setMfaPendingCookie(req, res, user.id);
   return res.status(200).json({
     ok: true,
@@ -170,7 +197,7 @@ async function handleSkipMfa(req: VercelRequest, res: VercelResponse) {
     return res.status(403).json({ error: 'บัญชีนี้เปิดใช้งาน MFA อยู่ ไม่สามารถข้ามขั้นตอนนี้ได้' });
   }
 
-  setFullSessionCookie(req, res, pendingUser.id);
+  setFullSessionCookie(req, res, pendingUser.id, pendingUser.sessionVersion);
   return res.status(200).json({ ok: true, user: toPublicUser(pendingUser) });
 }
 
@@ -192,8 +219,12 @@ async function handleChangePassword(req: VercelRequest, res: VercelResponse) {
   if (!currentPassword || !newPassword) {
     return res.status(400).json({ error: 'กรุณากรอกรหัสผ่านเดิมและรหัสผ่านใหม่' });
   }
-  if (typeof newPassword !== 'string' || newPassword.length < 8) {
-    return res.status(400).json({ error: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร' });
+  if (
+    typeof newPassword !== 'string' ||
+    newPassword.length < 8 ||
+    newPassword.length > MAX_PASSWORD_LENGTH
+  ) {
+    return res.status(400).json({ error: `รหัสผ่านใหม่ต้องมี 8–${MAX_PASSWORD_LENGTH} ตัวอักษร` });
   }
 
   const valid = await verifyPassword(currentPassword, user.passwordHash);
@@ -202,13 +233,18 @@ async function handleChangePassword(req: VercelRequest, res: VercelResponse) {
   }
 
   const nextHash = await hashPassword(newPassword);
+  const nextSessionVersion = user.sessionVersion + 1;
   const sql = getSql();
   await sql`
     UPDATE users
-    SET password_hash = ${nextHash}, updated_at = NOW()
+    SET password_hash = ${nextHash},
+        session_version = ${nextSessionVersion},
+        updated_at = NOW()
     WHERE id = ${user.id}
   `;
 
+  // Refresh caller's session cookie while revoking all other older sessions
+  setFullSessionCookie(req, res, user.id, nextSessionVersion);
   return res.status(200).json({ ok: true });
 }
 
@@ -281,17 +317,19 @@ async function handleMfaVerifySetup(req: VercelRequest, res: VercelResponse) {
   }
 
   const { plainCodes, hashedCodes } = await generateBackupCodes(8);
+  const nextSessionVersion = targetUser.sessionVersion + 1;
   const sql = getSql();
   await sql`
     UPDATE users
     SET totp_secret_enc = ${setupPayload.secretEnc},
         totp_enabled = TRUE,
         backup_codes = ${JSON.stringify(hashedCodes)}::jsonb,
+        session_version = ${nextSessionVersion},
         updated_at = NOW()
     WHERE id = ${targetUser.id}
   `;
 
-  setFullSessionCookie(req, res, targetUser.id);
+  setFullSessionCookie(req, res, targetUser.id, nextSessionVersion);
   return res.status(200).json({ ok: true, backupCodes: plainCodes });
 }
 
@@ -310,6 +348,16 @@ async function handleMfaVerify(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: 'บัญชีนี้ยังไม่ได้เปิดใช้งาน MFA' });
   }
 
+  const mfaRateKey = `mfa:${pendingUser.id}`;
+  const mfaRate = await checkRateLimit(mfaRateKey, 6, 10 * 60);
+  if (!mfaRate.allowed) {
+    clearAllAuthCookies(req, res);
+    res.setHeader('Retry-After', String(mfaRate.retryAfterSeconds));
+    return res.status(429).json({
+      error: 'กรอกรหัสยืนยันผิดเกินกำหนด กรุณาเข้าสู่ระบบใหม่อีกครั้ง',
+    });
+  }
+
   const { code, useBackupCode } = (req.body ?? {}) as { code?: string; useBackupCode?: boolean };
   if (!code || typeof code !== 'string') {
     return res.status(400).json({ error: 'กรุณากรอกรหัสยืนยันตัวตน' });
@@ -318,8 +366,10 @@ async function handleMfaVerify(req: VercelRequest, res: VercelResponse) {
   if (useBackupCode) {
     const result = await consumeBackupCode(code, pendingUser.backupCodes);
     if (!result.valid) {
+      await recordFailedAttempt(mfaRateKey, 10 * 60);
       return res.status(401).json({ error: 'รหัสกู้คืนไม่ถูกต้องหรือถูกใช้งานไปแล้ว' });
     }
+    await clearRateLimit(mfaRateKey);
     const sql = getSql();
     await sql`
       UPDATE users
@@ -327,16 +377,21 @@ async function handleMfaVerify(req: VercelRequest, res: VercelResponse) {
           updated_at = NOW()
       WHERE id = ${pendingUser.id}
     `;
-    setFullSessionCookie(req, res, pendingUser.id);
+    setFullSessionCookie(req, res, pendingUser.id, pendingUser.sessionVersion);
     return res.status(200).json({ ok: true, remainingBackupCodes: result.remainingHashes.length });
   }
 
   const secretBase32 = decryptSecret(pendingUser.totpSecretEnc);
   if (!verifyTotpCode(secretBase32, code)) {
+    const attempts = await recordFailedAttempt(mfaRateKey, 10 * 60);
+    if (attempts >= 6) {
+      clearAllAuthCookies(req, res);
+    }
     return res.status(401).json({ error: 'รหัส OTP 6 หลักไม่ถูกต้อง กรุณาลองใหม่' });
   }
 
-  setFullSessionCookie(req, res, pendingUser.id);
+  await clearRateLimit(mfaRateKey);
+  setFullSessionCookie(req, res, pendingUser.id, pendingUser.sessionVersion);
   const refreshed = await findUserById(pendingUser.id);
   return res.status(200).json({ ok: true, user: refreshed ? toPublicUser(refreshed) : null });
 }
@@ -355,20 +410,24 @@ async function handleMfaDisable(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'รหัสผ่านปัจจุบันไม่ถูกต้อง' });
   }
 
+  const nextSessionVersion = user.sessionVersion + 1;
   const sql = getSql();
   await sql`
     UPDATE users
     SET totp_secret_enc = NULL,
         totp_enabled = FALSE,
         backup_codes = '[]'::jsonb,
+        session_version = ${nextSessionVersion},
         updated_at = NOW()
     WHERE id = ${user.id}
   `;
 
+  setFullSessionCookie(req, res, user.id, nextSessionVersion);
   return res.status(200).json({ ok: true });
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   const route = resolveAuthRoute(req);
   try {
     switch (route) {
